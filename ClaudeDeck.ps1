@@ -1,0 +1,1087 @@
+# Claude Deck, floating: a small always-on-top window that shows every Claude
+# session the session-deck mod tracks, as a grid of square tiles copied from
+# agents-deck (user's reference, 2026-12-03): dark tiles, an orange pixel
+# critter with a hat, a mono name and "verb . NN% ctx" under it, a running
+# orange line around the border while it works, a solid orange tile when it
+# needs you, a striped "hungry . feed me" tile when it finished.
+# It reads the mod's store files (each session writes its own card) every 2 s.
+# Start it from the "Claude Deck" desktop shortcut. Drag it anywhere; x closes it.
+# Click a striped (finished) tile once you've looked at that chat.
+# Click the critter bubble to fold the deck into it or open it again.
+# -Demo (for testing): open, close, open again, 1.5 s apart.
+param([switch]$Demo)
+
+$ErrorActionPreference = 'Stop'
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Log = Join-Path $Here 'ClaudeDeck.log'
+
+try {
+  # One deck at a time.
+  $created = $false
+  $script:Mutex = New-Object System.Threading.Mutex($true, 'Local\ClaudeDeckFloating', [ref]$created)
+  if (-not $created) { exit }
+
+  Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+
+  # A spring with a little bounce (Framer's spring, duration 0.5, bounce 0.25),
+  # from the user's reference video (2026-12-03): the avatar morphs into the
+  # whole card, the text waits for the box, on close the text goes first.
+  Add-Type -ReferencedAssemblies ([System.Windows.Freezable].Assembly.Location), ([System.Windows.Media.Animation.EasingFunctionBase].Assembly.Location), ([System.Xaml.XamlType].Assembly.Location) @"
+using System;
+using System.Windows;
+using System.Windows.Media.Animation;
+public class DeckSpring : EasingFunctionBase {
+  public DeckSpring() { EasingMode = EasingMode.EaseIn; }
+  protected override double EaseInCore(double t) {
+    if (t >= 1) return 1;
+    const double z = 0.75, w = 9.0;
+    double wd = w * Math.Sqrt(1 - z * z);
+    return 1 - Math.Exp(-z * w * t) * (Math.Cos(wd * t) + (z * w / wd) * Math.Sin(wd * t));
+  }
+  protected override Freezable CreateInstanceCore() { return new DeckSpring(); }
+}
+"@
+
+  $StoreDirs = @(
+    'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\plugins\store',
+    (Join-Path $env:USERPROFILE '.claude\plugins\store')
+  )
+  $GoneMs = 60000
+  # 2026-12-03 (user): a chat that is idle and unused for 10 minutes falls asleep (the white sleeping critter,
+  # 'zzz sleeping'); it wakes when its status changes. The x on a tile removes it from the
+  # deck until that chat's status changes again (hidden.json: id -> since).
+  $SleepMs = 600000
+  $HiddenFile = Join-Path $Here 'hidden.json'
+  $script:Hidden = @{}
+  try { if (Test-Path $HiddenFile) { foreach ($hp in (Get-Content $HiddenFile -Raw | ConvertFrom-Json).PSObject.Properties) { $script:Hidden[$hp.Name] = [double]$hp.Value } } } catch {}
+  $Order = @{ needs = 0; working = 1; done = 2; idle = 3 }
+  $Dot = [char]0x00B7
+
+  # Tile size and the look (kept ASCII-only: Windows PowerShell reads this file as ANSI).
+  # Smaller on 2026-12-03 (user: "make it smaller"), was 156 x 150.
+  $TW = 116; $TH = 112
+  # Colors and font from Agent Bay's black and white theme (user, 2026-12-03:
+  # "copy style of agentbay", square corners kept). Orange is only for "needs
+  # you" and the critters.
+  $Orange = '#FF5A0A'
+  $TileBg = '#181818'
+  $Edge = '#262626'
+  $NameInk = '#EEEEEE'
+  $Gray = '#8D8D8D'
+
+  function Get-Brush([string]$hex) {
+    $b = (New-Object System.Windows.Media.BrushConverter).ConvertFromString($hex)
+    $b.Freeze()
+    return $b
+  }
+
+  # Same math as the mod's name bar colors.
+  function Get-HslHex([double]$h, [double]$s, [double]$l) {
+    $s = $s / 100; $l = $l / 100
+    $a = $s * [Math]::Min($l, 1 - $l)
+    $f = {
+      param($n)
+      $k = ($n + $h / 30) % 12
+      $l - $a * [Math]::Max(-1, [Math]::Min($k - 3, [Math]::Min(9 - $k, 1)))
+    }
+    $rgb = @(0, 8, 4) | ForEach-Object { '{0:X2}' -f [int][Math]::Round((& $f $_) * 255) }
+    return '#' + ($rgb -join '')
+  }
+
+  function Get-Cut([string]$text, [int]$max) {
+    if (-not $text) { return '' }
+    $flat = ($text -replace '\s+', ' ').Trim()
+    if ($flat.Length -gt $max) { return $flat.Substring(0, $max - 1) + [char]0x2026 }
+    return $flat
+  }
+
+  function Get-Hash([string]$s) {
+    $n = 0
+    foreach ($ch in $s.ToCharArray()) { $n = ($n * 31 + [int]$ch) % 1000003 }
+    return $n
+  }
+
+  # Is the Claude app the window in front? (user32; class name kept unique)
+  try { Add-Type -Namespace DeckWin -Name Fg -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);' } catch {}
+  function Test-ClaudeForeground {
+    try {
+      $h = [DeckWin.Fg]::GetForegroundWindow(); [uint32]$fp = 0
+      [void][DeckWin.Fg]::GetWindowThreadProcessId($h, [ref]$fp)
+      $pr = Get-Process -Id $fp -ErrorAction SilentlyContinue
+      return [bool]($pr -and $pr.ProcessName -eq 'claude')
+    } catch { return $false }
+  }
+
+  # When the person last looked at each chat in the app: the app's own session files
+  # carry lastFocusedAt. Only files that changed are re-read. Returns cli id -> ms.
+  $script:FocusCache = @{}
+  function Get-AppFocus {
+    $res = @{}
+    if (-not (Test-Path $AppSessions)) { return $res }
+    foreach ($f in @(Get-ChildItem $AppSessions -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
+      $c = $script:FocusCache[$f.FullName]
+      if (-not $c -or $c.mtime -ne $f.LastWriteTimeUtc.Ticks) {
+        try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { continue }
+        $m1 = [regex]::Match($txt, '"cliSessionId"\s*:\s*"([^"]+)"')
+        $m2 = [regex]::Match($txt, '"lastAssistantCliSessionId"\s*:\s*"([^"]+)"')
+        $m3 = [regex]::Match($txt, '"lastFocusedAt"\s*:\s*(\d+)')
+        $m4 = [regex]::Match($txt, '"title"\s*:\s*("(?:[^"\\]|\\.)*")')
+        $m5 = [regex]::Match($txt, '"isArchived"\s*:\s*(true|false)')
+        $m6 = [regex]::Match($txt, '"lastActivityAt"\s*:\s*(\d+)')
+        $ttl = ''; if ($m4.Success) { try { $ttl = [string]($m4.Groups[1].Value | ConvertFrom-Json) } catch {} }
+        $c = @{ mtime = $f.LastWriteTimeUtc.Ticks; cli = $m1.Groups[1].Value; cli2 = $m2.Groups[1].Value; focused = $(if ($m3.Success) { [double]$m3.Groups[1].Value } else { 0 }); title = $ttl; archived = ($m5.Success -and $m5.Groups[1].Value -eq 'true'); activity = $(if ($m6.Success) { [double]$m6.Groups[1].Value } else { 0 }) }
+        $script:FocusCache[$f.FullName] = $c
+      }
+      if ($c.cli) { $res[$c.cli] = $c.focused }
+      if ($c.cli2) { $res[$c.cli2] = $c.focused }
+    }
+    return $res
+  }
+
+  # Every chat the app knows (for the add-a-chat list).
+  function Get-AppChats {
+    [void](Get-AppFocus)
+    return @($script:FocusCache.Values | Where-Object { $_.cli -and -not $_.archived } | ForEach-Object { [pscustomobject]@{ cli = [string]$_.cli; title = [string]$_.title; focused = [double]$_.focused; activity = [double]$_.activity } })
+  }
+
+  # Chats you added by hand (they have no deck card of their own): extra.json.
+  $ExtraFile = Join-Path $Here 'extra.json'
+  $script:Extras = @()
+  try { if (Test-Path $ExtraFile) { $script:Extras = @(Get-Content $ExtraFile -Raw | ConvertFrom-Json | Where-Object { $_.id }) } } catch {}
+  function Save-Extras {
+    try { [System.IO.File]::WriteAllText($ExtraFile, (ConvertTo-Json -InputObject @($script:Extras)), (New-Object System.Text.UTF8Encoding($false))) }
+    catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) extras save failed: $_" }
+  }
+  function Add-ChatToDeck([string]$cli, [string]$label) {
+    if ($script:Hidden.ContainsKey($cli)) { $script:Hidden.Remove($cli); try { [System.IO.File]::WriteAllText($HiddenFile, ($script:Hidden | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false))) } catch {} }
+    if (-not (@($script:Extras | Where-Object { [string]$_.id -eq $cli }).Count)) { $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cli; label = $label }; Save-Extras }
+    $script:Shown = ''; Update-Deck
+  }
+
+  # Every live card from every store file, most urgent first.
+  function Get-Agents {
+    $script:FocNow = $null
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $list = @()
+    foreach ($dir in $StoreDirs) {
+      if (-not (Test-Path $dir)) { continue }
+      foreach ($file in Get-ChildItem $dir -Filter 'session-deck*.json' -ErrorAction SilentlyContinue) {
+        try { $json = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+        foreach ($p in $json.PSObject.Properties) {
+          if (-not $p.Name.StartsWith('agent:')) { continue }
+          $a = $p.Value
+          if (($now - [double]$a.updatedAt) -gt $GoneMs) { continue }
+          $since = $(if ($a.since) { [double]$a.since } else { [double]$a.startedAt })
+          if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
+          $sleepy = ([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)
+          # In use = you focused it in the app within the window, or the app is in front on it right now.
+          if ($sleepy) {
+            if ($null -eq $script:FocNow) {
+              $fm = Get-AppFocus; $ft = 0; foreach ($fv in $fm.Values) { if ([double]$fv -gt $ft) { $ft = [double]$fv } }
+              $script:FocNow = @{ map = $fm; top = $ft; front = (Test-ClaudeForeground) }
+            }
+            $fa = $(if ($script:FocNow.map.ContainsKey([string]$a.id)) { [double]$script:FocNow.map[[string]$a.id] } else { 0 })
+            if ($fa -gt 0 -and ((($now - $fa) -lt $SleepMs) -or ($script:FocNow.front -and $fa -eq $script:FocNow.top))) { $sleepy = $false }
+          }
+          $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue $sleepy -Force
+          $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
+          $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
+          $a | Add-Member -NotePropertyName _key -NotePropertyValue $p.Name -Force
+          $list += $a
+        }
+      }
+    }
+    # The name the chat has in the app's sidebar, not its first prompt (user,
+    # 2026-12-03: "dapat ung pangalan ng chat nakalagay jan").
+    if ($list.Count) {
+      [void](Get-AppFocus)
+      $titles = @{}
+      foreach ($c in @($script:FocusCache.Values)) {
+        if (-not $c.title) { continue }
+        if ($c.cli) { $titles[[string]$c.cli] = $c.title }
+        if ($c.cli2 -and -not $titles.ContainsKey([string]$c.cli2)) { $titles[[string]$c.cli2] = $c.title }
+      }
+      foreach ($a in $list) { $t = $titles[[string]$a.id]; if ($t) { $a | Add-Member -NotePropertyName label -NotePropertyValue ([string]$t) -Force } }
+    }
+    # 2026-12-03 (user): a done chat you are already in must not stay green. It counts as
+    # seen when you focused it after it finished, or when the Claude app is in front and it
+    # is the chat you focused last.
+    if ($script:Extras.Count) {
+      $chats = Get-AppChats
+      $have = @($list | ForEach-Object { [string]$_.id })
+      foreach ($x in @($script:Extras)) {
+        if ($have -contains [string]$x.id) { continue }
+        $ch = @($chats | Where-Object { $_.cli -eq [string]$x.id })[0]
+        $used = $(if ($ch) { [double]$ch.focused } else { 0 }); if ($used -le 0) { $used = $now }
+        $lab = $(if ($ch -and $ch.title) { $ch.title } else { [string]$x.label })
+        $list += [pscustomobject]@{ id = [string]$x.id; label = $lab; status = 'idle'; activity = 'added'; contextPct = 0; hue = $null; startedAt = $used; since = $used; updatedAt = $now; ask = $null; model = ''; costUsd = 0; _extra = $true; _since = $used; _sleeping = (($now - $used) -ge $SleepMs) }
+      }
+    }
+    $doneNow = @($list | Where-Object { [string]$_.status -eq 'done' })
+    if ($doneNow.Count) {
+      $foc = Get-AppFocus
+      $front = Test-ClaudeForeground
+      $top = 0; foreach ($v in $foc.Values) { if ([double]$v -gt $top) { $top = [double]$v } }
+      foreach ($a in $doneNow) {
+        $fa = $(if ($foc.ContainsKey([string]$a.id)) { [double]$foc[[string]$a.id] } else { 0 })
+        if ($fa -gt 0 -and (($fa -ge [double]$a._since) -or ($front -and $fa -eq $top))) {
+          Set-Checked $a; $a.status = 'idle'; $a.activity = 'checked'; $a._sleeping = $false
+        }
+      }
+    }
+    return $list | Sort-Object @{ Expression = { $Order[[string]$_.status] } }, @{ Expression = { [double]$_.startedAt } }
+  }
+
+  # The x on a tile: hide that chat until its status changes (it keeps heartbeating, so
+  # deleting its card would not stick).
+  function Remove-FromDeck($a) {
+    if ($a._extra) { $script:Extras = @($script:Extras | Where-Object { [string]$_.id -ne [string]$a.id }); Save-Extras; $script:Shown = ''; Update-Deck; return }
+    try {
+      $script:Hidden[[string]$a.id] = [double]$a._since
+      $live = @(Get-Agents | ForEach-Object { [string]$_.id })
+      foreach ($k in @($script:Hidden.Keys)) { if ($k -ne [string]$a.id -and $live -notcontains $k -and $script:Hidden.Count -gt 40) { $script:Hidden.Remove($k) } }
+      [System.IO.File]::WriteAllText($HiddenFile, ($script:Hidden | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) remove failed: $_" }
+    $script:Shown = ''; Update-Deck
+  }
+
+  # Write "checked" into a done card, the way the pane's button does.
+  function Set-Checked($a) {
+    try {
+      $json = Get-Content $a._file -Raw -Encoding UTF8 | ConvertFrom-Json
+      $card = $json.PSObject.Properties[$a._key].Value
+      if ($card -and $card.status -eq 'done') {
+        $card.status = 'idle'
+        $card.activity = 'checked'
+        $tmp = $a._file + '.deck-tmp'
+        [System.IO.File]::WriteAllText($tmp, ($json | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $a._file -Force
+      }
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) mark checked failed: $_" }
+  }
+
+  # The mod's activity words, cut to agents-deck's one-word verbs.
+  function Get-ShortVerb([string]$act) {
+    switch -Regex ($act) {
+      '^reading' { return 'read' }
+      '^editing' { return 'edit' }
+      '^running' { return 'bash' }
+      '^searching' { return 'search' }
+      '^browsing' { return 'web' }
+      '^delegating' { return 'agent' }
+      'todo|plan' { return 'plan' }
+      'skill' { return 'skill' }
+      'compact' { return 'compacting' }
+      '^thinking' { return 'think' }
+      '^using (.+)$' { return (Get-Cut $Matches[1].ToLower() 10) }
+    }
+    if ($act) { return (Get-Cut $act.ToLower() 12) }
+    return 'work'
+  }
+
+  function Get-StatusLine($a) {
+    $act = [string]$a.activity
+    $ctx = "$([int]$a.contextPct)% ctx"
+    if ($a._sleeping) { return 'zzz sleeping' }
+    switch ([string]$a.status) {
+      'needs' {
+        if ($a.ask) {
+          if ($a.ask.kind -eq 'question') { return 'pick an answer' }
+          $tool = [string]$a.ask.tool
+          if ($tool -match '^mcp__.+__(.+)$') { $tool = $Matches[1] }
+          return "allow $(Get-Cut $tool.ToLower() 12)?"
+        }
+        if ($act -match 'question') { return 'pick an answer' }
+        if ($act -match 'use (\S+)') { return "allow $($Matches[1].ToLower().TrimEnd('.', ',', ':'))?" }
+        return 'needs you'
+      }
+      'done' { return "done $Dot open it" }
+      'idle' { return 'idle' }
+      default { return "$(Get-ShortVerb $act) $Dot $ctx" }
+    }
+  }
+
+  # Pixel art. '.' is empty; every other letter is a color from the map.
+  # Critter pixels are twice as tall as wide, like terminal quarter blocks.
+  $Critter = @(
+    '...OOOOOOOOOOOO...',
+    '...OO.OOOOOO.OO...',
+    '.OOOO.OOOOOO.OOOO.',
+    '...OOOOOOOOOOOO...',
+    '....O.O....O.O....'
+  )
+  # One critter per chat, from agents-deck's own sprite sheet (user,
+  # 2026-12-03: "eto dapat sheets para ma animate rin"). critters.png holds
+  # all 32 rows of the repo's golden image (16 Claude + 16 Codex looks) x 7
+  # frames, cut by cut_critters32.py; the next 32 rows repeat them with a dark
+  # body for the orange and green tiles. Frames were drawn at clock ticks
+  # 0, 3, 6, 10, 12, 16, 22 (50 ms each). Each chat keeps one look (its hat)
+  # and plays its 7 frames. The repo has no license file: keep this personal.
+  $Sheet = Get-Content (Join-Path $Here 'critters.json') -Raw | ConvertFrom-Json
+  $atlas = New-Object System.Windows.Media.Imaging.BitmapImage
+  $atlas.BeginInit()
+  $atlas.UriSource = New-Object System.Uri (Join-Path $Here 'critters.png')
+  $atlas.CacheOption = 'OnLoad'
+  $atlas.EndInit()
+  $atlas.Freeze()
+  $FW = [int]$Sheet.frameW; $FH = [int]$Sheet.frameH
+  $SheetTicks = @($Sheet.ticks | ForEach-Object { [int]$_ })
+  $script:FrameCache = @{}
+  $script:Sprites = New-Object System.Collections.ArrayList
+
+  # The looks a chat can get, Claude and Codex taking turns so the first few
+  # chats differ the most. Exited and compact rows are left out.
+  $Looks = New-Object System.Collections.ArrayList
+  $base = @('run', 'think', 'read', 'write', 'bash', 'web', 'plan', 'delegate', 'celebrate', 'hungry', 'wait', 'error', 'idle', 'starting')
+  foreach ($p in $base) {
+    foreach ($name in @($p, "codex $p")) {
+      $row = [array]::IndexOf(@($Sheet.poses), $name)
+      if ($row -ge 0) { [void]$Looks.Add($row) }
+    }
+  }
+  $script:CharOf = @{}
+
+  function Get-Frame([int]$row, [bool]$dark, [int]$k) {
+    $key = "$row|$dark|$k"
+    if (-not $script:FrameCache.ContainsKey($key)) {
+      $r = $row + $(if ($dark) { [int]$Sheet.darkRowOffset } else { 0 })
+      $rect = New-Object System.Windows.Int32Rect -ArgumentList ($k * $FW), ($r * $FH), $FW, $FH
+      $crop = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $atlas, $rect
+      $crop.Freeze()
+      $script:FrameCache[$key] = $crop
+    }
+    return $script:FrameCache[$key]
+  }
+
+  # Every live chat keeps its own look while it lives; no two the same.
+  function Set-Characters($list) {
+    $live = @($list | ForEach-Object { [string]$_.id })
+    foreach ($id in @($script:CharOf.Keys)) { if ($live -notcontains $id) { $script:CharOf.Remove($id) } }
+    foreach ($a in @($list | Sort-Object { [double]$_.startedAt })) {
+      $id = [string]$a.id
+      if ($script:CharOf.ContainsKey($id)) { continue }
+      $taken = @($script:CharOf.Values)
+      $pick = 0
+      for ($i = 0; $i -lt $Looks.Count; $i++) {
+        if ($taken -notcontains $i) { $pick = $i; break }
+      }
+      $script:CharOf[$id] = $pick
+    }
+  }
+
+  # A chat's critter as an image, $px / 5 of the sheet's size (5 = tile
+  # size), played by the frame timer below.
+  function New-Character($a, [double]$px, [bool]$dark) {
+    $id = [string]$a.id
+    $i = $(if ($script:CharOf.ContainsKey($id)) { $script:CharOf[$id] } else { (Get-Hash $id) % $Looks.Count })
+    $row = [int]$Looks[$i]
+    if ($a._sleeping) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle'); if ($zz -ge 0) { $row = $zz; $dark = $false } }
+    $scale = $px / 5 * 0.9
+    $img = New-Object System.Windows.Controls.Image
+    $img.Width = [Math]::Round($FW * $scale); $img.Height = [Math]::Round($FH * $scale)
+    $img.Stretch = 'Fill'
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($img, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    $img.SnapsToDevicePixels = $true
+    $img.Source = Get-Frame $row $dark 0
+    $img.Tag = @{ row = $row; dark = $dark; shown = 0; born = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+    [void]$script:Sprites.Add($img)
+    return $img
+  }
+
+  # Jump to a chat in the Claude app (user, 2026-12-03: "when clicked it goes
+  # straight here to claude"). The app's own session files map the chat's CLI
+  # id (the card's id) to its app id; claude://claude.ai/epitaxy/<app id>
+  # opens that chat.
+  $AppSessions = 'C:\Users\dindin\DesktopAppCloner\profiles\b68ff7e682834d41987da52e233b1ec4\claude-code-sessions'
+  $script:AppIds = @{}
+  function Get-AppSessionId([string]$cliId) {
+    if ($script:AppIds.ContainsKey($cliId)) { return $script:AppIds[$cliId] }
+    if (-not (Test-Path $AppSessions)) { return $null }
+    $files = Get-ChildItem $AppSessions -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+    foreach ($f in $files) {
+      try { $j = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { continue }
+      if ([string]$j.cliSessionId -eq $cliId -or [string]$j.lastAssistantCliSessionId -eq $cliId) {
+        $script:AppIds[$cliId] = [string]$j.sessionId
+        return [string]$j.sessionId
+      }
+    }
+    return $null
+  }
+
+  function Open-InClaude($a) {
+    $sid = Get-AppSessionId ([string]$a.id)
+    if ($sid -match '^local_[A-Za-z0-9-]{8,80}$') {
+      # A bare claude:// link opens the default Claude, which is the user's
+      # other account (user, 2026-12-03). Hand the link to Claude.exe with
+      # this account's DesktopAppCloner profile, so the running window of
+      # the right account opens the chat.
+      $url = "claude://claude.ai/epitaxy/$sid"
+      try {
+        $prof = Split-Path -Parent $AppSessions
+        $exe = $null
+        $main = Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue |
+          Where-Object { $_.CommandLine -like "*--user-data-dir=*$prof*" -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
+        if ($main) { $exe = $main.ExecutablePath }
+        if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
+        # Through a hidden console (user, 2026-12-03: a PowerShell window full of
+        # Claude.exe cache errors opened on click): Claude.exe writes its log to
+        # whatever console it gets, so give it one nobody sees.
+        if ($exe) {
+          Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList "--headless `"$exe`" --user-data-dir=`"$prof`" $url" -WindowStyle Hidden
+          return $true
+        }
+        Start-Process $url; return $true
+      }
+      catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) open chat failed: $_" }
+    }
+    Show-Chat "can't find that chat" 'it may be closed or archived in the app'
+    return $false
+  }
+
+  # Draw rows of pixels on a canvas, one rectangle per run of the same color.
+  function Add-Pixels($canvas, [string[]]$rows, [double]$x, [double]$y, [double]$pw, [double]$ph, [hashtable]$ink) {
+    for ($r = 0; $r -lt $rows.Count; $r++) {
+      $line = $rows[$r]
+      $c = 0
+      while ($c -lt $line.Length) {
+        $ch = [string]$line[$c]
+        $end = $c
+        while (($end + 1) -lt $line.Length -and ([string]$line[$end + 1]) -ceq $ch) { $end++ }
+        if ($ch -ne '.' -and $ink.ContainsKey($ch)) {
+          $px = New-Object System.Windows.Shapes.Rectangle
+          $px.Width = ($end - $c + 1) * $pw
+          $px.Height = $ph
+          $px.Fill = $ink[$ch]
+          [System.Windows.Controls.Canvas]::SetLeft($px, $x + $c * $pw)
+          [System.Windows.Controls.Canvas]::SetTop($px, $y + $r * $ph)
+          [void]$canvas.Children.Add($px)
+        }
+        $c = $end + 1
+      }
+    }
+  }
+
+  function New-Label([string]$text, [double]$top, [double]$size, $brush, [string]$weight) {
+    $t = New-Object System.Windows.Controls.TextBlock
+    $t.Text = $text
+    $t.FontSize = $size
+    $t.FontWeight = $weight
+    $t.Foreground = $brush
+    $t.Width = $TW - 16
+    $t.TextAlignment = 'Center'
+    $t.TextTrimming = 'CharacterEllipsis'
+    [System.Windows.Controls.Canvas]::SetLeft($t, 8)
+    [System.Windows.Controls.Canvas]::SetTop($t, $top)
+    return $t
+  }
+
+  [xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Claude Deck" Width="100" Height="100"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+        TextOptions.TextFormattingMode="Display"
+        Topmost="True" ShowInTaskbar="True" FontFamily="Segoe UI">
+  <!-- The window is see-through and click-through; only the box and the
+       critter bubble are drawn. The box grows from the bubble, down and left. -->
+  <Grid>
+    <Grid x:Name="Box" Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" ClipToBounds="True">
+      <Rectangle x:Name="BoxBg" Fill="#0B0B0B" Stroke="#262626" StrokeThickness="1"/>
+      <DockPanel x:Name="Body" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6,4,6,6" Opacity="0" Visibility="Hidden">
+        <DockPanel DockPanel.Dock="Top" Height="40" Margin="4,0,46,2" LastChildFill="False">
+          <!-- The button to the full window (user, 2026-12-03: the features
+               have to show from here): Home, Agents, the answer cards. -->
+          <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="HomeLink" Margin="2,0,0,0" Background="#EEEEEE" Padding="9,3" Cursor="Hand" VerticalAlignment="Center"
+                    ToolTip="Home, every agent, and answering the chats that need you">
+              <TextBlock Text="open deck" Foreground="#121212" FontSize="10.5" FontWeight="SemiBold"/>
+            </Border>
+            <Border x:Name="MicLink" Margin="6,0,0,0" BorderBrush="#444444" BorderThickness="1" Padding="9,2" Cursor="Hand" VerticalAlignment="Center"
+                    ToolTip="Talk to a chat: click, speak, click again">
+              <TextBlock x:Name="MicText" Text="mic" Foreground="#EEEEEE" FontSize="10.5" FontWeight="SemiBold"/>
+            </Border>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+            <TextBlock x:Name="Counts" Foreground="#8D8D8D" FontSize="10.5" VerticalAlignment="Center"/>
+            <TextBlock x:Name="CloseButton" Margin="14,0,0,0" Foreground="#8D8D8D" FontSize="14"
+                       Cursor="Hand" ToolTip="Close the deck" VerticalAlignment="Center"/>
+          </StackPanel>
+        </DockPanel>
+        <ScrollViewer x:Name="TileScroll" VerticalScrollBarVisibility="Auto" MaxHeight="700">
+          <UniformGrid x:Name="Tiles" Columns="4"/>
+        </ScrollViewer>
+      </DockPanel>
+    </Grid>
+    <Grid x:Name="Avatar" Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
+          Cursor="Hand" ToolTip="Click to open or close, drag to move">
+      <Border Background="#181818" BorderBrush="#262626" BorderThickness="2"/>
+      <Canvas x:Name="AvatarArt" Width="36" Height="20"/>
+      <!-- Square badge with how many chats need you; hidden at zero. -->
+      <Border x:Name="Badge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-8,-8,0"
+              MinWidth="20" Height="20" Padding="4,0" Background="#FF5A0A" BorderBrush="#0C0C0C" BorderThickness="2"
+              Visibility="Collapsed">
+        <TextBlock x:Name="BadgeText" Foreground="#0A0A0A" FontWeight="Bold" FontSize="11"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+    </Grid>
+    <!-- Chat bubble: pops out of the critter when a chat finishes. Left of the
+         bubble when the deck is folded (tail points at it), under the box when open. -->
+    <Grid x:Name="Chat" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,58,0"
+          Visibility="Collapsed" Opacity="0" Cursor="Hand" ToolTip="Click to open the deck">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Border Background="#181818" BorderBrush="#363636" BorderThickness="1" Padding="12,8,14,9" MaxWidth="260" MinHeight="44">
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="ChatTitle" Foreground="#EEEEEE" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="ChatText" Foreground="#8D8D8D" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </StackPanel>
+      </Border>
+      <Canvas x:Name="ChatTail" Grid.Column="1" Width="8" Height="12" Margin="-1,0,0,0" VerticalAlignment="Center">
+        <Polygon Points="0,0 8,6 0,12" Fill="#181818"/>
+        <Polyline Points="0,0 8,6 0,12" Stroke="#363636" StrokeThickness="1"/>
+      </Canvas>
+    </Grid>
+    <!-- Talk panel (user, 2026-12-03: "add a microphone which I can talk to
+         them"): what the mic heard, which chat gets it, send. Under the box. -->
+    <Border x:Name="Talk" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" Visibility="Collapsed"
+            Background="#181818" BorderBrush="#363636" BorderThickness="1" Padding="12,10,12,12">
+      <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+          <TextBlock x:Name="TalkClose" DockPanel.Dock="Right" Foreground="#8D8D8D" FontSize="14" Cursor="Hand" ToolTip="Close (esc)" Margin="10,-2,0,0"/>
+          <Border x:Name="TalkDot" Width="8" Height="8" Background="#8D8D8D" Margin="0,0,8,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TalkState" Foreground="#8D8D8D" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <TextBox x:Name="TalkBox" MinHeight="54" MaxHeight="130" TextWrapping="Wrap" AcceptsReturn="False" VerticalScrollBarVisibility="Auto"
+                 Background="#0B0B0B" Foreground="#EEEEEE" BorderBrush="#363636" BorderThickness="1" CaretBrush="#EEEEEE"
+                 SelectionBrush="#5D5D5D" FontSize="12" Padding="6,5"/>
+        <TextBlock Text="SEND TO" Foreground="#5D5D5D" FontSize="9.5" FontWeight="Bold" Margin="0,10,0,6"/>
+        <WrapPanel x:Name="TalkChats"/>
+        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+          <Border x:Name="TalkSend" Background="#EEEEEE" Padding="14,5" Cursor="Hand">
+            <TextBlock Text="send" Foreground="#121212" FontSize="11" FontWeight="SemiBold"/>
+          </Border>
+          <Border x:Name="TalkAgain" Margin="8,0,0,0" BorderBrush="#444444" BorderThickness="1" Padding="12,4" Cursor="Hand">
+            <TextBlock x:Name="TalkAgainText" Text="talk" Foreground="#EEEEEE" FontSize="11"/>
+          </Border>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>
+"@
+
+  $window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+  try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Here 'logo.ico'))) } catch {}
+  $tiles = $window.FindName('Tiles')
+  $counts = $window.FindName('Counts')
+  $badge = $window.FindName('Badge')
+  $badgeText = $window.FindName('BadgeText')
+  $close = $window.FindName('CloseButton')
+  $close.Text = [string][char]0x00D7
+  $close.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; $window.Close() })
+  $window.Add_MouseLeftButtonDown({ try { $window.DragMove() } catch {} })
+  $area = [System.Windows.SystemParameters]::WorkArea
+  $window.Add_Loaded({
+    $window.Left = $area.Right - $window.Width - 8
+    $window.Top = $area.Top + 8
+  })
+
+  $orangeBrush = Get-Brush $Orange
+  $blackBrush = Get-Brush '#0A0A0A'
+  # Done tiles are solid green (user, 2026-12-03).
+  $greenBrush = Get-Brush '#22C55E'
+  $script:Shown = ''
+  $script:Sprites = New-Object System.Collections.ArrayList
+  $script:DoneSince = @{}
+
+  function New-Tile($a) {
+    $needs = $a.status -eq 'needs'
+    $done = $a.status -eq 'done'
+    $idle = $a.status -eq 'idle'
+    $line = Get-StatusLine $a
+    $verb = Get-ShortVerb ([string]$a.activity)
+
+    $tile = New-Object System.Windows.Controls.Grid
+    $tile.Width = $TW; $tile.Height = $TH
+    $tile.Margin = '4'
+
+    # Fill and the plain border.
+    $bg = New-Object System.Windows.Controls.Border
+    $bg.BorderThickness = '2'
+    $bg.BorderBrush = $(if ($needs) { $orangeBrush } elseif ($done) { $greenBrush } else { Get-Brush $Edge })
+    $bg.Background = $(if ($needs) { $orangeBrush } elseif ($done) { $greenBrush } else { Get-Brush $TileBg })
+    [void]$tile.Children.Add($bg)
+
+    # The line that runs around the border while the chat is busy.
+    if ($a.status -eq 'working') {
+      $run = New-Object System.Windows.Shapes.Rectangle
+      $run.StrokeThickness = 2
+      $run.Stroke = $(if ($needs) { $blackBrush } else { Get-Brush $NameInk })
+      # The four dashes add up to the border's length in stroke widths, so the loop is seamless.
+      $loop = (($TW - 2) + ($TH - 2)) * 2 / 2
+      $run.StrokeDashArray = [System.Windows.Media.DoubleCollection]::Parse("34 68 14 $($loop - 116)")
+      $period = $(if ($done) { 12000 } else { 6000 })
+      $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      $from = ((Get-Hash ([string]$a.id)) % [int]$loop) - (($now % $period) / $period) * $loop
+      $anim = New-Object System.Windows.Media.Animation.DoubleAnimation
+      $anim.From = $from
+      $anim.To = $from - $loop
+      $anim.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($period))
+      $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+      $run.BeginAnimation([System.Windows.Shapes.Shape]::StrokeDashOffsetProperty, $anim)
+      [void]$tile.Children.Add($run)
+    }
+
+    $art = New-Object System.Windows.Controls.Canvas
+    [System.Windows.Media.RenderOptions]::SetEdgeMode($art, [System.Windows.Media.EdgeMode]::Aliased)
+    $art.SnapsToDevicePixels = $true
+
+    # The chat's own character (dark on the orange and green tiles).
+    $loud = $needs -or $done
+    $ch = New-Character $a 5 $loud
+    [System.Windows.Controls.Canvas]::SetLeft($ch, [Math]::Round(($TW - $ch.Width) / 2))
+    [System.Windows.Controls.Canvas]::SetTop($ch, 10)
+    [void]$art.Children.Add($ch)
+
+    # Name, then the status line.
+    $nameInk = Get-Brush $(if ($loud) { '#0A0A0A' } else { $NameInk })
+    $lineInk = $(if ($loud) { $blackBrush } else { Get-Brush $Gray })
+    [void]$art.Children.Add((New-Label (Get-Cut ([string]$a.label) 16) 70 12 $nameInk 'SemiBold'))
+    [void]$art.Children.Add((New-Label $line 88 10 $lineInk $(if ($loud) { 'SemiBold' } else { 'Normal' })))
+    [void]$tile.Children.Add($art)
+    if ($a._sleeping) { $tile.Opacity = 0.85 }
+
+    # The x (not on a tile that needs you): remove this chat from the deck.
+    if (-not $needs) {
+      $x = New-Object System.Windows.Controls.TextBlock
+      $x.Text = 'x'; $x.FontSize = 12; $x.FontWeight = 'Bold'; $x.Width = 18; $x.Height = 18; $x.TextAlignment = 'Center'
+      $x.Foreground = $(if ($done) { $blackBrush } else { Get-Brush $Gray })
+      $x.Background = [System.Windows.Media.Brushes]::Transparent
+      $x.HorizontalAlignment = 'Right'; $x.VerticalAlignment = 'Top'; $x.Margin = '0,2,3,0'
+      $x.Cursor = 'Hand'; $x.ToolTip = 'Remove from the deck'; $x.Tag = 'deck-x'
+      [void]$tile.Children.Add($x)
+    }
+
+    # Every tile is a click. An open question opens its answer card; anything
+    # else jumps to the chat in Claude (a done chat is marked checked too).
+    # The preview press keeps the window's drag from taking the click.
+    $tile.Cursor = 'Hand'
+    $tile.Tag = $a
+    if ($needs -and $a.ask -and $a.ask.kind -eq 'question' -and $a.ask.open) {
+      $tile.ToolTip = 'Answer it'
+      $tile.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Show-Card ([string]$s.Tag.id) })
+    } else {
+      $tile.ToolTip = 'Open this chat in Claude'
+      $tile.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; if ([string]$e.OriginalSource.Tag -eq 'deck-x') { Remove-FromDeck $s.Tag } else { Open-ChatTile $s.Tag } })
+      # Right-click a chat to reply to it (2026-12-03: user, "make me able to reply when i right click").
+      $tile.Add_PreviewMouseRightButtonUp({ param($s, $e) $e.Handled = $true; Open-ReplyTo $s.Tag })
+    }
+    return $tile
+  }
+
+  # The chat's last message to you, read from its transcript (the chat pane's last
+  # assistant text). Reads only the file's tail, cached by the file's write time.
+  $ProjRoot = 'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\projects'
+  $script:SaidCache = @{}
+  function Get-LastSaid([string]$cli) {
+    try {
+      $f = Get-ChildItem $ProjRoot -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if (-not $f) { return '' }
+      $c = $script:SaidCache[$cli]
+      if ($c -and $c.mtime -eq $f.LastWriteTimeUtc.Ticks) { return $c.text }
+      $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
+      try {
+        $start = [Math]::Max(0, $fs.Length - 400000)
+        [void]$fs.Seek($start, 'Begin')
+        $sr = New-Object IO.StreamReader($fs)
+        $txt = $sr.ReadToEnd()
+      } finally { $fs.Close() }
+      $lines = $txt -split "`n"
+      $said = ''
+      for ($i = $lines.Count - 1; $i -ge 0 -and -not $said; $i--) {
+        $ln = $lines[$i].Trim(); if (-not $ln.StartsWith('{"parentUuid"') -and -not $ln.StartsWith('{"type"')) { continue }
+        if ($ln -notmatch '"type":"assistant"') { continue }
+        try { $j = $ln | ConvertFrom-Json } catch { continue }
+        if ($j.type -ne 'assistant') { continue }
+        $parts = @($j.message.content | Where-Object { $_.type -eq 'text' } | ForEach-Object { [string]$_.text })
+        if ($parts.Count) { $said = (($parts -join ' ') -replace '\s+', ' ').Trim() }
+      }
+      $script:SaidCache[$cli] = @{ mtime = $f.LastWriteTimeUtc.Ticks; text = $said }
+      return $said
+    } catch { return '' }
+  }
+
+  # Right-click a tile: the talk panel opens with that chat already picked, and its last message shown.
+  function Open-ReplyTo($a) {
+    $script:TalkTo = [string]$a.id
+    Show-Talk
+    $said = Get-LastSaid ([string]$a.id)
+    if ($said) { Set-TalkState ('last: ' + (Get-Cut $said 220)) $Orange } else { Set-TalkState 'no message from this chat yet' $Gray }
+    try { [void]$talkBox.Focus() } catch {}
+  }
+
+  function Open-ChatTile($a) {
+    [void](Open-InClaude $a)
+    if ($a.status -eq 'done') { Set-Checked $a; $script:Shown = ''; Update-Deck }
+  }
+
+  function New-EmptyTile {
+    $b = New-Object System.Windows.Controls.Border
+    $b.Width = $TW; $b.Height = $TH
+    $b.Margin = '4'
+    $b.Background = Get-Brush '#0F0F0F'
+    $b.BorderBrush = Get-Brush '#1C1C1C'
+    $b.BorderThickness = '1'
+    return $b
+  }
+
+  # What the deck shows, for the phone page to draw the same tiles (user,
+  # 2026-12-03: "dapat ganto rin lalabas kung coconnect sa phone"): name,
+  # status line, and which sheet row each chat's critter is.
+  function Write-PhoneView($list) {
+    try {
+      $rows = @($list | ForEach-Object {
+        $i = $script:CharOf[[string]$_.id]
+        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }) }
+      })
+      $json = ConvertTo-Json -InputObject @{ at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); chats = $rows } -Depth 4 -Compress
+      $tmp = Join-Path $Here 'phone-view.json.tmp'
+      [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
+      Move-Item -Force $tmp (Join-Path $Here 'phone-view.json')
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) phone view failed: $_" }
+  }
+
+  function Update-Deck {
+    $list = @(Get-Agents)
+    $sig = ($list | ForEach-Object { "$($_.id)|$($_.label)|$($_.status)|$($_._sleeping)|$($_.activity)|$($_.contextPct)|$($_.hue)|$($_.ask.id)|$($_.ask.open)" }) -join ';'
+    if ($sig -eq $script:Shown -and $tiles.Children.Count -gt 0) { return }
+    $script:Shown = $sig
+
+    # When each chat finished, as this deck first saw it: it celebrates for
+    # 6 s (agents-deck's critterCelebration), then goes hungry.
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    # Chats that just finished get a chat bubble (not the ones already done at start).
+    $fresh = @()
+    foreach ($a in $list) {
+      $id = [string]$a.id
+      if ($a.status -eq 'done') {
+        if (-not $script:DoneSince.ContainsKey($id)) {
+          $script:DoneSince[$id] = $nowMs
+          if ($script:Booted) { $fresh += $a }
+        }
+      }
+      elseif ($script:DoneSince.ContainsKey($id)) { $script:DoneSince.Remove($id) }
+    }
+    $script:Sprites.Clear()
+
+    $n ={ param($s) @($list | Where-Object { $_.status -eq $s }).Count }
+    # Only what is there: "1 needs you, 2 done".
+    $parts = @()
+    foreach ($s in @(@('needs', 'needs you'), @('working', 'working'), @('done', 'done'))) {
+      $k = & $n $s[0]
+      if ($k -gt 0) { $parts += "$k $($s[1])" }
+    }
+    $counts.Text = $(if ($parts.Count) { $parts -join " $Dot " } else { 'all idle' })
+    $needN = & $n 'needs'
+    $badgeText.Text = "$needN"
+    $badge.Visibility = $(if ($needN -gt 0) { 'Visible' } else { 'Collapsed' })
+    Set-Characters $list
+    Write-PhoneView $list
+    $tiles.Children.Clear()
+    foreach ($a in $list) { [void]$tiles.Children.Add((New-Tile $a)) }
+    # No blank tiles (user, 2026-12-03): the grid is only as wide as it needs, up to 4.
+    $tiles.Columns = [Math]::Max(1, [Math]::Min(4, $list.Count))
+    if ($hw) { Update-Home $list }
+    if ($script:Docked) { Update-Dock $list }
+    if ($script:EdgeSide) { Update-Edge $list }
+
+    # A new row of tiles: the open box springs to its new size.
+    if ($body) {
+      $oldW = $script:BoxW; $oldH = $script:BoxH
+      Set-DeckSize
+      if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxSpring $script:BoxW $script:BoxH 0 }
+    }
+
+    if ($script:TalkShown) { Set-TalkPlace; Update-TalkChats }
+
+    # A ping when a chat newly needs you or finishes (General > Sound).
+    $needNow = @($list | Where-Object { $_.status -eq 'needs' } | ForEach-Object { [string]$_.id })
+    $newNeed = @($needNow | Where-Object { $script:NeedIds -notcontains $_ })
+    $script:NeedIds = $needNow
+    if ($script:Booted) {
+      if ($newNeed.Count -gt 0) {
+        $nl = @($list | Where-Object { [string]$_.id -eq [string]$newNeed[0] })[0]
+        Invoke-DeckAlert 'needs' ([string]$nl.label)
+      }
+      elseif ($fresh.Count -gt 0) { Invoke-DeckAlert 'done' ([string]$fresh[0].label) }
+    }
+
+    # The bubble (General > Chat bubble); not over the talk panel.
+    if ($script:Settings.bubble -and -not $script:TalkShown) {
+      if ($fresh.Count -eq 1) { Show-Chat "$(Get-Cut ([string]$fresh[0].label) 30) is done" 'feed me, bro. click to see it' }
+      elseif ($fresh.Count -gt 1) { Show-Chat "$($fresh.Count) chats are done" ((@($fresh) | ForEach-Object { Get-Cut ([string]$_.label) 18 }) -join ', ') }
+    }
+    $script:Booted = $true
+  }
+
+  # The morph. The box springs between the bubble (48 x 48, round) and the
+  # full deck; the tiles fade in 180 ms after it starts, and on close they
+  # fade out first (120 ms), then the box shrinks back into the bubble.
+  $box = $window.FindName('Box')
+  $boxBg = $window.FindName('BoxBg')
+  $body = $window.FindName('Body')
+  $avatar = $window.FindName('Avatar')
+  $avatarArt = $window.FindName('AvatarArt')
+  [System.Windows.Media.RenderOptions]::SetEdgeMode($avatarArt, [System.Windows.Media.EdgeMode]::Aliased)
+  # 2026-12-03 (user): the bubble shows the Claude Deck logo (logo.png), not the drawn critter.
+  try {
+    $bubbleBmp = New-Object System.Windows.Media.Imaging.BitmapImage
+    $bubbleBmp.BeginInit(); $bubbleBmp.CacheOption = 'OnLoad'; $bubbleBmp.UriSource = New-Object System.Uri (Join-Path $Here 'logo.png'); $bubbleBmp.EndInit()
+    $bubbleImg = New-Object System.Windows.Controls.Image
+    $bubbleImg.Source = $bubbleBmp; $bubbleImg.Width = 32; $bubbleImg.Height = 32
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bubbleImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [System.Windows.Controls.Canvas]::SetLeft($bubbleImg, 4); [System.Windows.Controls.Canvas]::SetTop($bubbleImg, 4)
+    [void]$avatarArt.Children.Clear()
+    $bubbleImg.HorizontalAlignment = 'Center'; $bubbleImg.VerticalAlignment = 'Center'; $bubbleImg.Margin = '0'
+    [void]$avatar.Children.Insert(1, $bubbleImg)
+    # The bubble's dark square and its edge go too, so only the logo shows (user: remove black background).
+    $bubbleBg = $avatar.Children[0]; $bubbleBg.Visibility = 'Collapsed'
+  } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) bubble logo failed: $_" }
+  $script:Spring = New-Object DeckSpring
+  $script:Spring.Freeze()
+  # The box's dark square only shows while the deck is open or docked (user: no black square behind the logo).
+  $boxBg.Opacity = 0
+  $script:Open = $false
+  $script:BoxW = 44; $script:BoxH = 44
+  $script:BodyShift = New-Object System.Windows.Media.TranslateTransform 0, -8
+  $body.RenderTransform = $script:BodyShift
+
+  # $onDone must be attached before the animation starts (it runs on a frozen copy).
+  function Start-Move($target, $prop, [double]$to, [int]$delayMs, [int]$ms, $ease, [scriptblock]$onDone) {
+    $an = New-Object System.Windows.Media.Animation.DoubleAnimation
+    $an.To = $to
+    $an.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms))
+    $an.BeginTime = [TimeSpan]::FromMilliseconds($delayMs)
+    [System.Windows.Media.Animation.Timeline]::SetDesiredFrameRate($an, 60)
+    if ($ease) { $an.EasingFunction = $ease }
+    if ($onDone) { $an.Add_Completed($onDone) }
+    $target.BeginAnimation($prop, $an)
+  }
+
+  # Square at every size (user, 2026-12-03: "box rin"), like the tiles.
+  # Smooth, no bounce (user, 2026-12-03: "smooth animation when opening"):
+  # a quintic ease-out at 60 fps, 420 ms; closing eases in, 260 ms.
+  $script:EaseOut = New-Object System.Windows.Media.Animation.QuinticEase
+  $script:EaseOut.EasingMode = 'EaseOut'; $script:EaseOut.Freeze()
+  $script:EaseIn = New-Object System.Windows.Media.Animation.CubicEase
+  $script:EaseIn.EasingMode = 'EaseIn'; $script:EaseIn.Freeze()
+  function Start-BoxSpring([double]$w, [double]$h, [int]$delayMs) {
+    $closing = $w -le 44
+    $ms = $(if ($closing) { 260 } else { 420 })
+    $ease = $(if ($closing) { $script:EaseIn } else { $script:EaseOut })
+    Start-Move $box ([System.Windows.FrameworkElement]::WidthProperty) $w $delayMs $ms $ease
+    Start-Move $box ([System.Windows.FrameworkElement]::HeightProperty) $h $delayMs $ms $ease
+  }
+
+  # Deck size (user, 2026-12-03: "make me able to customize its size"):
+  # General > Deck size scales the tiles; the header stays readable.
+  $tileScroll = $window.FindName('TileScroll')
+  $script:TileScale = New-Object System.Windows.Media.ScaleTransform 1, 1
+  $tileScroll.LayoutTransform = $script:TileScale
+  function Set-DeckScale([double]$k) {
+    if ($k -lt 0.6 -or $k -gt 2) { $k = 1 }
+    $script:TileScale.ScaleX = $k; $script:TileScale.ScaleY = $k
+    $tileScroll.MaxHeight = 700 * $k
+    if ($tiles.Children.Count -eq 0) { return }
+    $oldW = $script:BoxW; $oldH = $script:BoxH
+    Set-DeckSize
+    if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxSpring $script:BoxW $script:BoxH 0 }
+  }
+
+  # The deck's full size from its tiles; the window grows (never shrinks) to
+  # hold it plus room for the bounce. Its right edge stays put.
+  function Set-DeckSize {
+    $body.Width = [double]::NaN; $body.Height = [double]::NaN
+    # Finite: with the size scale on the tiles, an infinite measure comes back 0.
+    $tileScroll.InvalidateMeasure(); $tiles.InvalidateMeasure(); $body.InvalidateMeasure()
+    $body.Measure((New-Object System.Windows.Size 4000, 4000))
+    $script:BoxW = [Math]::Ceiling($body.DesiredSize.Width)
+    $script:BoxH = [Math]::Ceiling($body.DesiredSize.Height)
+    $body.Width = $script:BoxW - $body.Margin.Left - $body.Margin.Right
+    $body.Height = $script:BoxH - $body.Margin.Top - $body.Margin.Bottom
+    $needW = [Math]::Max($window.Width, $script:BoxW + 40)
+    $needH = [Math]::Max($window.Height, $script:BoxH + 40)
+    if ($window.IsLoaded) {
+      $right = $window.Left + $window.Width
+      $window.Width = $needW; $window.Height = $needH
+      $window.Left = $right - $needW
+    } else { $window.Width = $needW; $window.Height = $needH }
+  }
+
+  function Open-Deck {
+    if ($script:Docked -or $script:EdgeSide) { return }
+    Hide-Chat
+    $script:Open = $true
+    Start-Move $boxBg ([System.Windows.UIElement]::OpacityProperty) 1 0 1 $null
+    $body.Visibility = 'Visible'
+    Start-BoxSpring $script:BoxW $script:BoxH 0
+    # The tiles fade in and settle down a few pixels while the box grows.
+    Start-Move $body ([System.Windows.UIElement]::OpacityProperty) 1 120 300 $script:EaseOut
+    Start-Move $script:BodyShift ([System.Windows.Media.TranslateTransform]::YProperty) 0 120 340 $script:EaseOut
+  }
+
+  function Close-Deck {
+    Hide-Chat
+    if ($script:TalkShown) { Hide-Talk }
+    $script:Open = $false
+    Start-Move $body ([System.Windows.UIElement]::OpacityProperty) 0 0 120 $script:EaseIn { if (-not $script:Open) { $body.Visibility = 'Hidden' } }
+    Start-Move $script:BodyShift ([System.Windows.Media.TranslateTransform]::YProperty) -8 0 120 $script:EaseIn
+    Start-BoxSpring 44 44 90
+    if (-not $script:Docked -and -not $script:EdgeSide) { Start-Move $boxBg ([System.Windows.UIElement]::OpacityProperty) 0 150 120 $script:EaseIn }
+  }
+
+  # Click the critter to open or close; drag it to move the deck. The drag is
+  # our own (DeckEdge.ps1), so edges can pull it in like a magnet; dropped on
+  # the taskbar it docks there, near an edge it sticks as the edge pill.
+  $avatar.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Start-BubblePress $e })
+  $avatar.Add_MouseMove({ param($s, $e) Move-Bubble $e })
+  $avatar.Add_PreviewMouseLeftButtonUp({ param($s, $e) $e.Handled = $true; End-Bubble })
+
+  # Right-click the bubble, or click "claude deck" in the open deck, for the
+  # full window (Home, Agents, About, answer cards). It lives in DeckHome.ps1.
+  . (Join-Path $Here 'DeckHome.ps1')
+  # The mic and talk panel, settings, the phone page, General and Troubleshoot.
+  $script:TalkShown = $false
+  $script:NeedIds = @()
+  . (Join-Path $Here 'DeckTalk.ps1')
+  Set-DeckScale ([double]$script:Settings.deckSize)
+  # Taskbar mode: the row of critters on the taskbar (DeckDock.ps1).
+  . (Join-Path $Here 'DeckDock.ps1')
+  # Edge dock: the black pill on the left, right or bottom edge (DeckEdge.ps1).
+  . (Join-Path $Here 'DeckEdge.ps1')
+  $window.Add_Loaded({
+    if ($script:Settings.edge -in @('left', 'right', 'top', 'bottom')) { Dock-Edge ([string]$script:Settings.edge) ([double]$script:Settings.edgePos) }
+    elseif ($script:Settings.docked) { Dock-Deck ([double]$script:Settings.dockX) }
+  })
+  $avatar.Add_MouseRightButtonUp({ Show-Home })
+  $window.FindName('HomeLink').Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Show-Home })
+  $avatar.ToolTip = 'Click to open or close, right-click for the full deck, drag to move'
+
+  # The chat bubble (user, 2026-12-03: "make a chat bubble that chats me if
+  # done"). It springs out of the critter, stays 8 s, a click opens the deck.
+  $script:Booted = $false
+  $script:ChatShown = $false
+  $chatBox = $window.FindName('Chat')
+  $chatTitle = $window.FindName('ChatTitle')
+  $chatText = $window.FindName('ChatText')
+  $chatTail = $window.FindName('ChatTail')
+  $chatScale = New-Object System.Windows.Media.ScaleTransform 1, 1
+  $chatBox.RenderTransform = $chatScale
+  $chatBox.RenderTransformOrigin = '1,0.5'
+  $chatTimer = New-Object System.Windows.Threading.DispatcherTimer
+  $chatTimer.Interval = [TimeSpan]::FromSeconds(8)
+  $chatTimer.Add_Tick({ Hide-Chat })
+  $chatBox.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Hide-Chat; Show-Home })
+
+  # The window is see-through, so it can grow to hold the bubble; its right edge stays.
+  function Set-WindowAtLeast([double]$w, [double]$h) {
+    $needW = [Math]::Max($window.Width, $w)
+    $needH = [Math]::Max($window.Height, $h)
+    if ($needW -eq $window.Width -and $needH -eq $window.Height) { return }
+    $right = $window.Left + $window.Width
+    $window.Width = $needW; $window.Height = $needH
+    $window.Left = $right - $needW
+  }
+
+  function Show-Chat([string]$title, [string]$text) {
+    $chatTitle.Text = $title
+    $chatText.Text = $text
+    if ($script:Open) {
+      $chatBox.Margin = "0,$($script:BoxH + 18),10,0"
+      $chatTail.Visibility = 'Collapsed'
+      Set-WindowAtLeast ($script:BoxW + 40) ($script:BoxH + 110)
+    } else {
+      $chatBox.Margin = '0,10,58,0'
+      $chatTail.Visibility = 'Visible'
+      Set-WindowAtLeast 350 110
+    }
+    $script:ChatShown = $true
+    $chatBox.Visibility = 'Visible'
+    foreach ($p in @([System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty)) {
+      $chatScale.BeginAnimation($p, $null)
+      $chatScale.SetValue($p, [double]0.6)
+      Start-Move $chatScale $p 1 0 500 $script:Spring
+    }
+    Start-Move $chatBox ([System.Windows.UIElement]::OpacityProperty) 1 0 160 $null
+    $chatTimer.Stop(); $chatTimer.Start()
+  }
+
+  function Hide-Chat {
+    $chatTimer.Stop()
+    if (-not $script:ChatShown) { return }
+    $script:ChatShown = $false
+    Start-Move $chatBox ([System.Windows.UIElement]::OpacityProperty) 0 0 150 $null { if (-not $script:ChatShown) { $chatBox.Visibility = 'Collapsed' } }
+  }
+
+  $timer = New-Object System.Windows.Threading.DispatcherTimer
+  $timer.Interval = [TimeSpan]::FromSeconds(2)
+  $timer.Add_Tick({ try { Update-Deck; Update-Ages; Update-Pages } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) refresh failed: $_" } })
+  $timer.Start()
+  Update-Deck
+
+  # On start the bubble shows first, then morphs into the deck.
+  $kick = New-Object System.Windows.Threading.DispatcherTimer
+  $kick.Interval = [TimeSpan]::FromMilliseconds(600)
+  $script:Kicks = 0
+  $kick.Add_Tick({
+    $script:Kicks++
+    if ($script:Open) { Close-Deck } else { Open-Deck }
+    $kick.Interval = [TimeSpan]::FromMilliseconds(1500)
+    if (-not $Demo -or $script:Kicks -ge 3) { $kick.Stop() }
+  })
+  $kick.Start()
+
+  # Play the critters: every 50 ms each one shows the sheet's frame for this
+  # moment of a 25-tick (1.25 s) loop, the timeline the sheet was drawn on.
+  # Only while the deck or the full window is open. Critters of tiles that
+  # were rebuilt away get dropped.
+  $script:Tick = 0
+  $frames = New-Object System.Windows.Threading.DispatcherTimer
+  $frames.Interval = [TimeSpan]::FromMilliseconds([int]$Sheet.tickMs)
+  $frames.Add_Tick({
+    try {
+      $script:Tick = ($script:Tick + 1) % 25
+      $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      for ($n = $script:Sprites.Count - 1; $n -ge 0; $n--) {
+        $img = $script:Sprites[$n]
+        if (-not $img.IsLoaded -and ($now - $img.Tag.born) -gt 3000) { $script:Sprites.RemoveAt($n) }
+      }
+      if (-not $script:Open -and -not $script:Docked -and -not $script:EdgeSide -and -not $homeWin.IsVisible) { return }
+      $k = 0
+      for ($i = $SheetTicks.Count - 1; $i -ge 0; $i--) { if ($SheetTicks[$i] -le $script:Tick) { $k = $i; break } }
+      foreach ($img in $script:Sprites) {
+        $t = $img.Tag
+        if ($t.shown -ne $k) { $img.Source = Get-Frame $t.row $t.dark $k; $t.shown = $k }
+      }
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) frame failed: $_" }
+  })
+  $frames.Start()
+
+  # Show, not ShowDialog: a modal deck would disable the full window.
+  $window.Add_Closed({
+    $script:Quitting = $true
+    try { if ($script:MicOn) { [void](Stop-Mic $false) }; Stop-Phone } catch {}
+    try { $homeWin.Close() } catch {}
+    $window.Dispatcher.InvokeShutdown()
+  })
+  $window.Show()
+  [System.Windows.Threading.Dispatcher]::Run()
+}
+catch {
+  Add-Content -Path $Log -Value "$(Get-Date -Format s) $($_ | Out-String)"
+}
+finally {
+  if ($script:Mutex) { try { $script:Mutex.ReleaseMutex() } catch {} }
+}

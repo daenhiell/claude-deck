@@ -1,0 +1,9 @@
+say/
+answers/
+*.log
+phone-devices.json
+phone-view.json
+phone-qr.png
+settings.json
+hidden.json
+extra.json
