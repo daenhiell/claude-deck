@@ -210,11 +210,11 @@ function Set-TalkSendable {
 function Set-MicButton {
   if ($script:MicOn) {
     $micLink.Background = Get-Brush $Orange; $micLink.BorderBrush = Get-Brush $Orange
-    $micText.Text = 'stop'; $micText.Foreground = Get-Brush '#0A0A0A'
+    $micText.Text = 'Stop'; $micText.Foreground = Get-Brush '#0A0A0A'
     $talkAgainText.Text = 'stop'
   } else {
-    $micLink.Background = [System.Windows.Media.Brushes]::Transparent; $micLink.BorderBrush = Get-Brush '#444444'
-    $micText.Text = 'mic'; $micText.Foreground = Get-Brush '#EEEEEE'
+    $micLink.ClearValue([System.Windows.Controls.Border]::BackgroundProperty); $micLink.ClearValue([System.Windows.Controls.Border]::BorderBrushProperty)
+    $micText.Text = 'Mic'; $micText.Foreground = Get-Brush '#EEEEEE'
     $talkAgainText.Text = $(if ($talkBox.Text.Trim()) { 'talk more' } else { 'talk' })
   }
 }
@@ -582,7 +582,7 @@ function Build-General {
   Add-SettingRow $g 'Chat bubble' 'Pops out of the critter when a chat finishes. Click it to open this window.' (New-Switch ([bool]$script:Settings.bubble)) 'bubble'
   $sizes = New-Object System.Windows.Controls.StackPanel
   $sizes.Orientation = 'Horizontal'
-  foreach ($z in @(@('S', 0.8), @('M', 1.0), @('L', 1.25), @('XL', 1.5))) {
+  foreach ($z in @(@('XS', 0.55), @('S', 0.8), @('M', 1.0), @('L', 1.25), @('XL', 1.5))) {
     $on = [Math]::Abs([double]$script:Settings.deckSize - $z[1]) -lt 0.01
     [void]$sizes.Children.Add((New-Button $z[0] $on ([string]$z[1]) { param($s, $e) $e.Handled = $true; Set-DeckSizeSetting ([double]$s.Tag) }))
   }

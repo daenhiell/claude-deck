@@ -22,6 +22,11 @@ try {
   if (-not $created) { exit }
 
   Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+  # Own taskbar identity, so Windows shows logo.ico instead of grouping the deck under powershell.exe's icon.
+  try {
+    Add-Type -Namespace DeckWin -Name AppId -MemberDefinition '[DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);'
+    [void][DeckWin.AppId]::SetCurrentProcessExplicitAppUserModelID('ClaudeDeck.Floating')
+  } catch {}
 
   # A spring with a little bounce (Framer's spring, duration 0.5, bounce 0.25),
   # from the user's reference video (2026-12-03): the avatar morphs into the
@@ -119,10 +124,14 @@ public class DeckSpring : EasingFunctionBase {
   # When the person last looked at each chat in the app: the app's own session files
   # carry lastFocusedAt. Only files that changed are re-read. Returns cli id -> ms.
   $script:FocusCache = @{}
+  $script:FocusAt = 0
   function Get-AppFocus {
+    # One folder scan per refresh: Get-Agents asks up to 3 times a tick, ~60 ms each on the UI thread.
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if (($nowMs - $script:FocusAt) -lt 1500 -and $script:FocusRes) { return $script:FocusRes }
     $res = @{}
     # $AppSessionDirs is defined further down; this runs at startup before that line, so guard it.
-    $files = @(foreach ($d in @($AppSessionDirs)) { if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue } })
+    $files = @(foreach ($d in @($AppSessionDirs)) { if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue | Add-Member -NotePropertyName DeckDir -NotePropertyValue $d -PassThru } })
     foreach ($f in $files) {
       $c = $script:FocusCache[$f.FullName]
       if (-not $c -or $c.mtime -ne $f.LastWriteTimeUtc.Ticks) {
@@ -134,12 +143,14 @@ public class DeckSpring : EasingFunctionBase {
         $m5 = [regex]::Match($txt, '"isArchived"\s*:\s*(true|false)')
         $m6 = [regex]::Match($txt, '"lastActivityAt"\s*:\s*(\d+)')
         $ttl = ''; if ($m4.Success) { try { $ttl = [string]($m4.Groups[1].Value | ConvertFrom-Json) } catch {} }
-        $c = @{ mtime = $f.LastWriteTimeUtc.Ticks; cli = $m1.Groups[1].Value; cli2 = $m2.Groups[1].Value; focused = $(if ($m3.Success) { [double]$m3.Groups[1].Value } else { 0 }); title = $ttl; archived = ($m5.Success -and $m5.Groups[1].Value -eq 'true'); activity = $(if ($m6.Success) { [double]$m6.Groups[1].Value } else { 0 }) }
+        $m7 = [regex]::Match($txt, '"sessionId"\s*:\s*"([^"]+)"')  # first match = top-level id (checked on all 86 files, 2026-12-07)
+        $c = @{ mtime = $f.LastWriteTimeUtc.Ticks; sid = $m7.Groups[1].Value; dir = $f.DeckDir; cli = $m1.Groups[1].Value; cli2 = $m2.Groups[1].Value; focused = $(if ($m3.Success) { [double]$m3.Groups[1].Value } else { 0 }); title = $ttl; archived = ($m5.Success -and $m5.Groups[1].Value -eq 'true'); activity = $(if ($m6.Success) { [double]$m6.Groups[1].Value } else { 0 }) }
         $script:FocusCache[$f.FullName] = $c
       }
       if ($c.cli) { $res[$c.cli] = $c.focused }
       if ($c.cli2) { $res[$c.cli2] = $c.focused }
     }
+    $script:FocusRes = $res; $script:FocusAt = $nowMs
     return $res
   }
 
@@ -424,19 +435,12 @@ public class DeckSpring : EasingFunctionBase {
   $script:AppDirOf = @{}
   function Get-AppSessionId([string]$cliId) {
     if ($script:AppIds.ContainsKey($cliId)) { return $script:AppIds[$cliId] }
-    foreach ($dir in $AppSessionDirs) {
-      if (-not (Test-Path $dir)) { continue }
-      $files = Get-ChildItem $dir -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
-      foreach ($f in $files) {
-        try { $j = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { continue }
-        if ([string]$j.cliSessionId -eq $cliId -or [string]$j.lastAssistantCliSessionId -eq $cliId) {
-          $script:AppIds[$cliId] = [string]$j.sessionId
-          $script:AppDirOf[$cliId] = $dir
-          return [string]$j.sessionId
-        }
-      }
-    }
-    return $null
+    $script:FocusAt = 0; [void](Get-AppFocus)   # fresh: the chat may be new in the index
+    $newest = @($script:FocusCache.Values | Where-Object { $_.sid -and ($_.cli -eq $cliId -or $_.cli2 -eq $cliId) } | Sort-Object { $_.mtime } -Descending)[0]
+    if (-not $newest) { return $null }
+    $script:AppIds[$cliId] = [string]$newest.sid
+    $script:AppDirOf[$cliId] = $newest.dir
+    return [string]$newest.sid
   }
 
   # Opens Claude.exe for this account (optionally with a link). Through a hidden
@@ -536,33 +540,65 @@ public class DeckSpring : EasingFunctionBase {
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
         TextOptions.TextFormattingMode="Display"
         Topmost="True" ShowInTaskbar="True" FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style x:Key="Btn" TargetType="Border">
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Background" Value="#1A1A1A"/>
+      <Setter Property="BorderBrush" Value="#2E2E2E"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="#262626"/>
+          <Setter Property="BorderBrush" Value="#3D3D3D"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="BtnMain" TargetType="Border" BasedOn="{StaticResource Btn}">
+      <Setter Property="Background" Value="#E8E8E8"/>
+      <Setter Property="BorderBrush" Value="#E8E8E8"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="#FFFFFF"/>
+          <Setter Property="BorderBrush" Value="#FFFFFF"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="BtnGhost" TargetType="Border" BasedOn="{StaticResource Btn}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+  </Window.Resources>
   <!-- The window is see-through and click-through; only the box and the
        critter bubble are drawn. The box grows from the bubble, down and left. -->
   <Grid>
     <Grid x:Name="Box" Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" ClipToBounds="True">
       <Rectangle x:Name="BoxBg" Fill="#0B0B0B" Stroke="#262626" StrokeThickness="1"/>
       <DockPanel x:Name="Body" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6,4,6,6" Opacity="0" Visibility="Hidden">
-        <DockPanel DockPanel.Dock="Top" Height="40" Margin="4,0,46,2" LastChildFill="False">
+        <DockPanel DockPanel.Dock="Top" Height="36" Margin="2,0,46,4" LastChildFill="False">
           <!-- The button to the full window (user, 2026-12-03: the features
-               have to show from here): Home, Agents, the answer cards. -->
+               have to show from here): Home, Agents, the answer cards.
+               One button look, with a hover (user, 2026-12-07: "maganda, malinis"). -->
           <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-            <Border x:Name="HomeLink" Margin="2,0,0,0" Background="#EEEEEE" Padding="9,3" Cursor="Hand" VerticalAlignment="Center"
-                    ToolTip="Home, every agent, and answering the chats that need you">
-              <TextBlock Text="open deck" Foreground="#121212" FontSize="10.5" FontWeight="SemiBold"/>
+            <Border x:Name="HomeLink" Style="{StaticResource BtnMain}" ToolTip="Home, every agent, and answering the chats that need you">
+              <TextBlock Text="Open deck" Foreground="#111111" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Border>
-            <Border x:Name="MicLink" Margin="6,0,0,0" BorderBrush="#444444" BorderThickness="1" Padding="9,2" Cursor="Hand" VerticalAlignment="Center"
-                    ToolTip="Talk to a chat: click, speak, click again">
-              <TextBlock x:Name="MicText" Text="mic" Foreground="#EEEEEE" FontSize="10.5" FontWeight="SemiBold"/>
+            <Border x:Name="MicLink" Style="{StaticResource Btn}" Margin="6,0,0,0" ToolTip="Talk to a chat: click, speak, click again">
+              <TextBlock x:Name="MicText" Text="Mic" Foreground="#EEEEEE" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Border>
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-            <TextBlock x:Name="Counts" Foreground="#8D8D8D" FontSize="10.5" VerticalAlignment="Center"/>
-            <TextBlock x:Name="CloseButton" Margin="14,0,0,0" Foreground="#8D8D8D" FontSize="14"
-                       Cursor="Hand" ToolTip="Close the deck" VerticalAlignment="Center"/>
+            <TextBlock x:Name="Counts" Foreground="#8D8D8D" FontSize="11" VerticalAlignment="Center"/>
+            <Border x:Name="CloseBox" Style="{StaticResource BtnGhost}" Margin="10,0,0,0" Width="24" Padding="0" ToolTip="Close the deck">
+              <TextBlock x:Name="CloseButton" Foreground="#9A9A9A" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
+            </Border>
           </StackPanel>
         </DockPanel>
         <ScrollViewer x:Name="TileScroll" VerticalScrollBarVisibility="Auto" MaxHeight="700">
-          <UniformGrid x:Name="Tiles" Columns="4"/>
+          <UniformGrid x:Name="Tiles" Columns="4" HorizontalAlignment="Right"/>
         </ScrollViewer>
       </DockPanel>
     </Grid>
@@ -634,7 +670,7 @@ public class DeckSpring : EasingFunctionBase {
   $badgeText = $window.FindName('BadgeText')
   $close = $window.FindName('CloseButton')
   $close.Text = [string][char]0x00D7
-  $close.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; $window.Close() })
+  $window.FindName('CloseBox').Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; $window.Close() })
   $window.Add_MouseLeftButtonDown({ try { $window.DragMove() } catch {} })
   $area = [System.Windows.SystemParameters]::WorkArea
   $window.Add_Loaded({
@@ -659,7 +695,8 @@ public class DeckSpring : EasingFunctionBase {
 
     $tile = New-Object System.Windows.Controls.Grid
     $tile.Width = $TW; $tile.Height = $TH
-    $tile.Margin = '4'
+    # 4 px gaps (user, 2026-12-07: "magkadikit unti"); touching at XS ("dapat magkadikit sila").
+    $tile.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '0' } else { '2' })
 
     # Fill and the plain border.
     $bg = New-Object System.Windows.Controls.Border
@@ -668,24 +705,52 @@ public class DeckSpring : EasingFunctionBase {
     $bg.Background = $(if ($needs) { $orangeBrush } elseif ($done) { $greenBrush } else { Get-Brush $TileBg })
     [void]$tile.Children.Add($bg)
 
-    # The line that runs around the border while the chat is busy.
+    # Done = green alert: the tile breathes a green glow until you open the chat (user, 2026-12-07).
+    if ($done) {
+      $glow = New-Object System.Windows.Media.Effects.DropShadowEffect
+      $glow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString('#4ADE80'); $glow.ShadowDepth = 0; $glow.BlurRadius = 6; $glow.Opacity = 0.9
+      $bg.Effect = $glow
+      $pulse = New-Object System.Windows.Media.Animation.DoubleAnimation
+      $pulse.From = 4; $pulse.To = 18; $pulse.AutoReverse = $true
+      $pulse.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(900))
+      $pulse.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+      $glow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $pulse)
+    }
+
+    # While the chat is busy two glowing comets chase each other around the border (user, 2026-12-07:
+    # "mas interesting"). Each comet is a bright head plus two fading tails that share one motion.
     if ($a.status -eq 'working') {
-      $run = New-Object System.Windows.Shapes.Rectangle
-      $run.StrokeThickness = 2
-      $run.Stroke = $(if ($needs) { $blackBrush } else { Get-Brush $NameInk })
-      # The four dashes add up to the border's length in stroke widths, so the loop is seamless.
-      $loop = (($TW - 2) + ($TH - 2)) * 2 / 2
-      $run.StrokeDashArray = [System.Windows.Media.DoubleCollection]::Parse("34 68 14 $($loop - 116)")
-      $period = $(if ($done) { 12000 } else { 6000 })
+      $loop = (($TW - 2) + ($TH - 2)) * 2 / 2   # border length in stroke widths
+      $half = $loop / 2
+      $period = 2600
       $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-      $from = ((Get-Hash ([string]$a.id)) % [int]$loop) - (($now % $period) / $period) * $loop
-      $anim = New-Object System.Windows.Media.Animation.DoubleAnimation
-      $anim.From = $from
-      $anim.To = $from - $loop
-      $anim.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($period))
-      $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-      $run.BeginAnimation([System.Windows.Shapes.Shape]::StrokeDashOffsetProperty, $anim)
-      [void]$tile.Children.Add($run)
+      $base = ((Get-Hash ([string]$a.id)) % [int]$loop) - (($now % $period) / $period) * $loop
+      $ease = New-Object System.Windows.Media.Animation.SineEase
+      $ease.EasingMode = 'EaseInOut'
+      foreach ($part in @(@(40, 0.18), @(20, 0.45), @(7, 1.0))) {
+        $len = $part[0]
+        $run = New-Object System.Windows.Shapes.Rectangle
+        $run.StrokeThickness = 2
+        $run.Stroke = Get-Brush $NameInk
+        $run.Opacity = $part[1]
+        $run.StrokeDashCap = 'Round'
+        $run.StrokeDashArray = [System.Windows.Media.DoubleCollection]::Parse("$len $($half - $len) $len $($half - $len)")
+        if ($len -eq 7) {
+          $hg = New-Object System.Windows.Media.Effects.DropShadowEffect
+          $hg.Color = [System.Windows.Media.Colors]::White; $hg.ShadowDepth = 0; $hg.BlurRadius = 10
+          $run.Effect = $hg
+        }
+        # Line up every part's leading end with the head's.
+        $from = $base + $len - 7
+        $anim = New-Object System.Windows.Media.Animation.DoubleAnimation
+        $anim.From = $from
+        $anim.To = $from - $half
+        $anim.EasingFunction = $ease
+        $anim.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($period))
+        $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+        $run.BeginAnimation([System.Windows.Shapes.Shape]::StrokeDashOffsetProperty, $anim)
+        [void]$tile.Children.Add($run)
+      }
     }
 
     $art = New-Object System.Windows.Controls.Canvas
@@ -792,7 +857,7 @@ public class DeckSpring : EasingFunctionBase {
   function New-EmptyTile {
     $b = New-Object System.Windows.Controls.Border
     $b.Width = $TW; $b.Height = $TH
-    $b.Margin = '4'
+    $b.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '0' } else { '2' })
     $b.Background = Get-Brush '#0F0F0F'
     $b.BorderBrush = Get-Brush '#1C1C1C'
     $b.BorderThickness = '1'
@@ -955,10 +1020,11 @@ public class DeckSpring : EasingFunctionBase {
   $script:TileScale = New-Object System.Windows.Media.ScaleTransform 1, 1
   $tileScroll.LayoutTransform = $script:TileScale
   function Set-DeckScale([double]$k) {
-    if ($k -lt 0.6 -or $k -gt 2) { $k = 1 }
+    if ($k -lt 0.5 -or $k -gt 2) { $k = 1 }
     $script:TileScale.ScaleX = $k; $script:TileScale.ScaleY = $k
     $tileScroll.MaxHeight = 700 * $k
     if ($tiles.Children.Count -eq 0) { return }
+    $script:Shown = ''; Update-Deck
     $oldW = $script:BoxW; $oldH = $script:BoxH
     Set-DeckSize
     if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxSpring $script:BoxW $script:BoxH 0 }

@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#262624">
+<link rel="icon" href="/logo.png">
+<link rel="apple-touch-icon" href="/logo.png">
+<title>Claude Deck</title>
+<!-- Phone page, Claude-app look (user, 2026-12-07: "make the interface look actually
+     like claude and function like claude"). Served by phone.py. All text goes in
+     through textContent / DOM nodes, never parsed as HTML, so chat text can't inject. -->
+<style>
+:root{--bg:#262624;--side:#1F1E1D;--raise:#30302E;--bubble:#141413;--line:#3D3D3A;--line2:#4A4945;--ink:#FAF9F5;--ink2:#C2C0B6;--dim:#8E8C84;--accent:#D97757;--green:#6CBB7A;--needs:#FF5A0A;
+--sans:ui-sans-serif,-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;--serif:ui-serif,"Iowan Old Style","Palatino Linotype",Georgia,Cambria,"Times New Roman",serif;--mono:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.hide{display:none!important}
+/* Top bar */
+#bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:4px;padding:calc(6px + env(safe-area-inset-top)) 6px 6px;background:var(--bg);border-bottom:1px solid transparent;transition:border-color .2s}
+#bar.scrolled{border-bottom-color:var(--line)}
+.ib{width:40px;height:40px;display:grid;place-items:center;border-radius:10px;color:var(--ink2);flex:none}
+.ib:active{background:var(--raise)}
+#ttl{flex:1;min-width:0;text-align:center}
+#ttlT{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ttlS{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ttlS:empty{display:none}
+/* Home: the chat list */
+#home{max-width:720px;margin:0 auto;padding:0 12px 48px}
+.hello{font-family:var(--serif);font-size:31px;font-weight:400;letter-spacing:-.01em;margin:26px 8px 4px;line-height:1.2}
+.hello2{color:var(--dim);margin:0 8px 18px;font-size:14px}
+.grp{font-size:12.5px;color:var(--dim);margin:18px 8px 4px}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 10px;border-radius:12px}
+.row:active,.row.on{background:var(--raise)}
+.row .tx{flex:1;min-width:0}
+.row .n{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .l{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--line2)}
+.dot.needs{background:var(--accent);box-shadow:0 0 0 3px rgba(217,119,87,.22)}
+.dot.working{background:var(--ink2);animation:pulse 1.4s ease-in-out infinite}
+.dot.done{background:var(--green)}
+.dot.sleep{background:transparent;border:1px solid var(--line2)}
+@keyframes pulse{50%{opacity:.25}}
+.tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:1px 6px;flex:none}
+.empty{color:var(--dim);text-align:center;padding:40px 16px;font-size:14px}
+/* Drawer */
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:30;opacity:0;pointer-events:none;transition:opacity .2s}
+#scrim.on{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;bottom:0;left:0;width:min(84vw,320px);background:var(--side);z-index:31;transform:translateX(-100%);transition:transform .25s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;padding:calc(10px + env(safe-area-inset-top)) 8px calc(10px + env(safe-area-inset-bottom));border-right:1px solid var(--line)}
+#drawer.on{transform:none}
+.brand{display:flex;align-items:center;gap:10px;padding:8px 10px 12px;font-family:var(--serif);font-size:21px}
+.brand img{width:24px;height:24px;image-rendering:pixelated}
+.dnav{display:flex;flex-direction:column;gap:2px;padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.dbtn{display:flex;align-items:center;gap:12px;width:100%;padding:10px;border-radius:10px;color:var(--ink2);font-size:14.5px}
+.dbtn:active,.dbtn.on{background:var(--raise);color:var(--ink)}
+#dlist{flex:1;overflow-y:auto}
+#dlist .grp{margin:12px 10px 4px}
+#dlist .row{padding:9px 10px}
+#dlist .row .n{font-size:14.5px}
+#dlist .row .l{font-size:12px}
+/* Conversation */
+#conv{max-width:760px;margin:0 auto;padding:0 16px;min-height:calc(100dvh - 54px);display:flex;flex-direction:column}
+#msgs{flex:1;padding:6px 0 8px}
+.msg{margin:20px 0}
+.msg.user{display:flex;flex-direction:column;align-items:flex-end}
+.bubble{background:var(--bubble);border-radius:18px;padding:10px 14px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15.5px;line-height:1.5}
+.bubble.pending{opacity:.65}
+.pend{font-size:11.5px;color:var(--dim);margin-top:4px}
+.md{font-family:var(--serif);font-size:17px;line-height:1.65;overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}
+.md p{margin:0 0 .85em}
+.md h1,.md h2,.md h3,.md h4{font-weight:600;line-height:1.3;margin:1.2em 0 .5em}
+.md h1{font-size:1.35em}.md h2{font-size:1.2em}.md h3,.md h4{font-size:1.05em}
+.md ul,.md ol{margin:0 0 .85em;padding-left:1.4em}
+.md li{margin:.3em 0}
+.md strong{font-weight:650}
+.md code{font-family:var(--mono);font-size:.82em;background:#3A3936;border:1px solid var(--line);border-radius:5px;padding:.08em .35em}
+.md pre{background:#1A1918;border:1px solid var(--line);border-radius:12px;margin:.4em 0 1em;overflow:hidden;font-family:var(--sans)}
+.md pre .lang{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim);padding:4px 6px 4px 12px;border-bottom:1px solid var(--line)}
+.md pre .lang button{width:30px;height:28px;display:grid;place-items:center;border-radius:7px}
+.md pre code{display:block;background:none;border:0;border-radius:0;padding:12px;overflow-x:auto;font-size:13px;line-height:1.55;white-space:pre;color:var(--ink2)}
+.md blockquote{margin:0 0 .85em;padding-left:14px;border-left:3px solid var(--line2);color:var(--ink2)}
+.md hr{border:0;border-top:1px solid var(--line);margin:1.3em 0}
+.md a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.md table{border-collapse:collapse;margin:0 0 1em;font-family:var(--sans);font-size:14px;display:block;overflow-x:auto;max-width:100%}
+.md th,.md td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+.md th{background:var(--raise);font-weight:600}
+.acts{display:flex;gap:2px;margin:2px 0 0 -6px}
+.acts button{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--dim)}
+.acts button:active{background:var(--raise)}
+.cut{font-size:12.5px;color:var(--dim);font-style:italic;margin-bottom:8px}
+#work{display:flex;align-items:center;gap:10px;font-size:14.5px;margin:4px 0 14px}
+.spark{color:var(--accent);flex:none;animation:spin 3s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.shimmer{background:linear-gradient(90deg,var(--dim) 25%,var(--ink) 50%,var(--dim) 75%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 2.2s linear infinite}
+@keyframes sh{from{background-position:100% 0}to{background-position:-100% 0}}
+/* The reply box, pinned to the bottom like Claude's */
+#dock{position:sticky;bottom:0;padding:10px 0 calc(10px + env(safe-area-inset-bottom));background:linear-gradient(to bottom,rgba(38,38,36,0),var(--bg) 16px)}
+#composer{background:var(--raise);border:1px solid var(--line2);border-radius:22px;padding:10px 10px 8px 16px;box-shadow:0 6px 24px rgba(0,0,0,.28)}
+#composer:focus-within{border-color:#5C5B56}
+#input{display:block;width:100%;background:none;border:0;outline:0;color:var(--ink);font:16px/1.45 var(--sans);resize:none;max-height:40vh;min-height:24px;padding:2px 0}
+#input::placeholder{color:var(--dim)}
+.crow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+#cnote{font-size:12px;color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#send{width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;display:grid;place-items:center;flex:none;transition:background .15s}
+#send:disabled{background:#4A4945;color:var(--dim)}
+#viewOnly{font-size:13px;color:var(--dim);text-align:center;padding:12px 8px calc(12px + env(safe-area-inset-bottom))}
+#toBottom{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(120px + env(safe-area-inset-bottom));width:36px;height:36px;border-radius:50%;background:var(--raise);border:1px solid var(--line2);display:grid;place-items:center;color:var(--ink2);z-index:6;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+/* A question from the chat (AskUserQuestion) */
+.ask{background:var(--raise);border:1px solid var(--line2);border-radius:18px;padding:14px;margin:0 0 10px;max-height:52vh;overflow-y:auto}
+.ask+.ask{margin-top:-2px}
+.ask .h{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.ask .q{font-size:15.5px;font-weight:600;margin:3px 0 10px}
+.ask .qb+.qb{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.opt{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;margin-bottom:8px;background:var(--bg)}
+.opt.on{border-color:var(--accent);background:rgba(217,119,87,.12)}
+.opt .k{flex:none;width:22px;height:22px;border-radius:6px;border:1px solid var(--line2);display:grid;place-items:center;font-size:12px;color:var(--ink2);margin-top:1px}
+.opt.on .k{background:var(--accent);border-color:var(--accent);color:#fff}
+.opt small{display:block;color:var(--dim);font-size:13px}
+.ask input{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:12px;color:var(--ink);font:16px var(--sans);padding:10px 12px;outline:0}
+.ask .foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:10px}
+.pbtn{background:var(--accent);color:#fff;border-radius:10px;padding:9px 18px;font-weight:600}
+.pbtn:disabled{opacity:.4}
+.note{font-size:13.5px;color:var(--ink2)}
+.mono{font-family:var(--mono);font-size:12.5px;background:var(--bubble);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;word-break:break-all;color:var(--ink2)}
+/* Pairing */
+#pair{max-width:380px;margin:0 auto;padding:14vh 22px 0;text-align:center}
+#pair img{width:44px;height:44px;image-rendering:pixelated}
+#pair h2{font-family:var(--serif);font-weight:400;font-size:29px;margin:14px 0 6px}
+#pair p{color:var(--dim);margin:0 0 16px}
+#pin{width:100%;font:28px var(--mono);letter-spacing:.35em;text-align:center;background:var(--raise);border:1px solid var(--line2);border-radius:14px;color:var(--ink);padding:12px;outline:0}
+#pair .pbtn{width:100%;padding:12px;margin-top:12px;font-size:16px}
+#pairNote{color:var(--accent);margin-top:12px;min-height:1.5em}
+/* Deck view: the PC deck's tiles, edge to edge */
+#fab{display:none;position:fixed;top:calc(8px + env(safe-area-inset-top));left:8px;z-index:8;width:40px;height:40px;border-radius:10px;background:rgba(0,0,0,.5);color:#fff;place-items:center}
+body.deckmode #fab{display:grid}
+body.deckmode #bar{display:none}
+#deck{display:grid;height:var(--deckH,100dvh);grid-template-columns:var(--cols,1fr 1fr);grid-auto-rows:1fr;gap:4px}
+.tile{position:relative;background:var(--raise);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2%;padding:0 8px;overflow:hidden;cursor:pointer}
+.tile.needs{background:var(--needs)}
+.tile.done{background:#22C55E}
+.tile canvas{height:var(--critH,40%);image-rendering:pixelated;image-rendering:crisp-edges;margin-bottom:4%}
+.tile .nm{font-weight:600;font-size:var(--nmF,16px);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .ln{color:var(--ink2);font-size:var(--lnF,12px);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile.needs .nm,.tile.needs .ln,.tile.done .nm,.tile.done .ln{color:#0A0A0A}
+.tile.sleep canvas{opacity:.55}
+.tile.working::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:40%;background:var(--ink);animation:run 1.6s linear infinite}
+@keyframes run{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+</style></head><body>
+<section id="pair" class="hide">
+  <img src="/logo.png" alt="">
+  <h2>Pair this phone</h2>
+  <p>Type the PIN from the deck on your PC: General, Phone page.</p>
+  <input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="&#183;&#183;&#183;&#183;&#183;&#183;">
+  <button class="pbtn" id="pairBtn">Pair</button>
+  <div id="pairNote"></div>
+</section>
+<div id="app" class="hide">
+  <header id="bar">
+    <button class="ib" id="menuBtn" aria-label="Chats"></button>
+    <div id="ttl"><div id="ttlT">Claude Deck</div><div id="ttlS"></div></div>
+    <button class="ib" id="deckBtn" aria-label="Deck view"></button>
+  </header>
+  <button id="fab" aria-label="Menu"></button>
+  <div id="scrim"></div>
+  <nav id="drawer">
+    <div class="brand"><img src="/logo.png" alt="">Claude Deck</div>
+    <div class="dnav">
+      <button class="dbtn" id="navHome"></button>
+      <button class="dbtn" id="navDeck"></button>
+      <button class="dbtn" id="navFull"></button>
+    </div>
+    <div id="dlist"></div>
+  </nav>
+  <main id="home"><h1 class="hello" id="hello"></h1><p class="hello2" id="hello2"></p><div id="homeList"></div></main>
+  <main id="conv" class="hide">
+    <div id="msgs"></div>
+    <div id="work" class="hide"></div>
+    <div id="dock">
+      <div id="askArea"></div>
+      <form id="composer" autocomplete="off">
+        <textarea id="input" rows="1" maxlength="4000" placeholder="Reply to Claude..." enterkeyhint="send"></textarea>
+        <div class="crow"><span id="cnote"></span><button id="send" type="submit" aria-label="Send" disabled></button></div>
+      </form>
+      <div id="viewOnly" class="hide">Antigravity chat. You can read it here; reply in Antigravity.</div>
+    </div>
+  </main>
+  <section id="deck" class="hide"></section>
+  <button id="toBottom" class="hide" aria-label="Scroll to bottom"></button>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
+const NS = "http://www.w3.org/2000/svg";
+const ICONS = {
+  menu: "M4 7h16M4 12h16M4 17h10", grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  up: "M12 19V5M5.5 11.5L12 5l6.5 6.5", down: "M12 5v14M5.5 12.5L12 19l6.5-6.5",
+  copy: "M9 9h10v10H9zM15 9V5H5v10h4", check: "M5 12.5l4.5 4.5L19 7.5",
+  chat: "M4 5h16v11H9l-5 4z", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  spark: "M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7"
+};
+function icon(name, size, width) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("width", size || 20); s.setAttribute("height", size || 20);
+  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", width || 2);
+  s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  const p = document.createElementNS(NS, "path"); p.setAttribute("d", ICONS[name]); s.append(p);
+  return s;
+}
+$("menuBtn").append(icon("menu", 22)); $("fab").append(icon("menu", 22)); $("deckBtn").append(icon("grid", 20));
+$("send").append(icon("up", 18, 2.4)); $("toBottom").append(icon("down", 18));
+$("navHome").append(icon("chat", 18), document.createTextNode("Chats"));
+$("navDeck").append(icon("grid", 18), document.createTextNode("Deck view"));
+$("navFull").append(icon("full", 18), document.createTextNode("Full screen"));
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Deck": "1" }, body: JSON.stringify(body), credentials: "same-origin" } : { credentials: "same-origin", cache: "no-store" });
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  return { ok: r.ok, status: r.status, j };
+}
+
+// ---- State and routing (#/ = chats, #/chat/<id>, #/deck) ----
+let chats = [], paired = null, stateSig = "", route = { view: "home", id: "" };
+const picks = {}, other = {}, sent = {}, pending = {};
+let chatTimer = null, chatSig = "", chatKind = "claude";
+function parseRoute() {
+  const h = location.hash, m = h.match(/^#\/chat\/(.+)$/);
+  if (m) return { view: "chat", id: decodeURIComponent(m[1]) };
+  if (h === "#/deck") return { view: "deck", id: "" };
+  return { view: "home", id: "" };
+}
+function go(h) { if (location.hash === h) applyRoute(); else location.hash = h; }
+window.addEventListener("hashchange", applyRoute);
+function applyRoute() {
+  const prev = route; route = parseRoute();
+  if (paired !== true) return;
+  closeDrawer();
+  $("home").classList.toggle("hide", route.view !== "home");
+  $("conv").classList.toggle("hide", route.view !== "chat");
+  $("deck").classList.toggle("hide", route.view !== "deck");
+  document.body.classList.toggle("deckmode", route.view === "deck");
+  $("toBottom").classList.add("hide");
+  $("navHome").classList.toggle("on", route.view === "home"); $("navDeck").classList.toggle("on", route.view === "deck");
+  if (route.view === "chat") { if (prev.view !== "chat" || prev.id !== route.id) openChat(); }
+  else { clearInterval(chatTimer); chatTimer = null; }
+  if (route.view === "deck") layoutDeck();
+  renderLists(); drawHead();
+  if (route.view !== "chat") window.scrollTo(0, 0);
+}
+function setPaired(on) {
+  if (paired === on) return;
+  paired = on;
+  $("pair").classList.toggle("hide", on); $("app").classList.toggle("hide", !on);
+  if (on) { route = { view: "", id: "" }; applyRoute(); }
+  else { clearInterval(chatTimer); chatTimer = null; document.body.classList.remove("deckmode"); setTimeout(() => $("pin").focus(), 50); }
+}
+
+// ---- Drawer ----
+function openDrawer() { $("drawer").classList.add("on"); $("scrim").classList.add("on"); }
+function closeDrawer() { $("drawer").classList.remove("on"); $("scrim").classList.remove("on"); }
+$("menuBtn").onclick = openDrawer; $("fab").onclick = openDrawer; $("scrim").onclick = closeDrawer;
+$("deckBtn").onclick = () => go("#/deck");
+$("navHome").onclick = () => go("#/");
+$("navDeck").onclick = () => go("#/deck");
+$("navFull").onclick = () => {
+  closeDrawer();
+  const d = document.documentElement;
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (d.requestFullscreen) d.requestFullscreen().catch(() => {});
+  else if (d.webkitRequestFullscreen) d.webkitRequestFullscreen();
+};
+
+// ---- Chat list (home and drawer) ----
+const chatOf = id => chats.find(c => c.id === id);
+function who(c) { return c && c.kind === "agy" ? "Antigravity" : "Claude"; }
+function verb(c) { const a = String((c && c.activity) || "").trim(); return a && a !== "added" ? a.charAt(0).toUpperCase() + a.slice(1) : "Working"; }
+function lineFor(c) {
+  if (c.status === "needs") return c.ask && c.ask.kind === "question" ? "Has a question for you" : "Needs your OK in the app";
+  if (c.status === "done") return "Finished. Tap to read";
+  if (c.status === "working") return verb(c);
+  return c.sleeping ? "Sleeping" : "Idle";
+}
+function dotFor(c) { return el("span", "dot " + (c.sleeping ? "sleep" : c.status || "")); }
+function chatRow(c) {
+  const b = el("button", "row" + (route.view === "chat" && route.id === c.id ? " on" : ""));
+  const tx = el("div", "tx"); tx.append(el("div", "n", c.label || "chat"), el("div", "l", lineFor(c)));
+  b.append(dotFor(c), tx);
+  if (c.kind === "agy") b.append(el("span", "tag", "Antigravity"));
+  b.onclick = () => go("#/chat/" + encodeURIComponent(c.id));
+  return b;
+}
+function fillList(box) {
+  box.replaceChildren();
+  if (!chats.length) { box.append(el("div", "empty", "No chats running right now.")); return; }
+  const groups = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["idle", "Recents"]];
+  for (const [s, name] of groups) {
+    const these = chats.filter(c => (c.status === s) || (s === "idle" && !["needs", "working", "done"].includes(c.status)));
+    if (!these.length) continue;
+    box.append(el("div", "grp", name));
+    for (const c of these) box.append(chatRow(c));
+  }
+}
+function renderLists() {
+  fillList($("homeList")); fillList($("dlist"));
+  const h = new Date().getHours();
+  $("hello").textContent = (h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + ", bro";
+  const n = s => chats.filter(c => c.status === s).length;
+  const parts = [];
+  if (n("needs")) parts.push(n("needs") + " need" + (n("needs") > 1 ? "" : "s") + " you");
+  if (n("working")) parts.push(n("working") + " working");
+  if (n("done")) parts.push(n("done") + " finished");
+  $("hello2").textContent = parts.length ? parts.join(" · ") : (chats.length ? "All quiet." : "");
+}
+function drawHead() {
+  const c = route.view === "chat" ? chatOf(route.id) : null;
+  if (route.view === "chat") {
+    $("ttlT").textContent = c ? (c.label || "chat") : "Chat";
+    $("ttlS").textContent = c ? (c.kind === "agy" ? "Antigravity · " : "") + lineFor(c) : "This chat is gone";
+  } else { $("ttlT").textContent = "Claude Deck"; $("ttlS").textContent = ""; }
+}
+
+// ---- One conversation ----
+function nearBottom() { return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 140; }
+function scrollBottom() { window.scrollTo(0, document.documentElement.scrollHeight); }
+window.addEventListener("scroll", () => {
+  $("bar").classList.toggle("scrolled", window.scrollY > 4);
+  $("toBottom").classList.toggle("hide", route.view !== "chat" || nearBottom());
+}, { passive: true });
+$("toBottom").onclick = () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+function openChat() {
+  chatSig = ""; $("cnote").textContent = "";
+  $("msgs").replaceChildren(el("div", "empty", "Loading..."));
+  drawAsk(); drawWorking();
+  loadChat(true);
+  clearInterval(chatTimer); chatTimer = setInterval(() => loadChat(false), 2500);
+}
+async function loadChat(first) {
+  const id = route.id; if (route.view !== "chat" || !id) return;
+  const r = await api("/api/chat?id=" + encodeURIComponent(id));
+  if (route.view !== "chat" || route.id !== id) return;
+  if (r.status === 401) { setPaired(false); return; }
+  if (!r.ok) { chatSig = ""; $("msgs").replaceChildren(el("div", "empty", r.j.error || "Could not load this chat.")); return; }
+  chatKind = r.j.kind || "claude";
+  $("composer").classList.toggle("hide", !r.j.canSend);
+  $("viewOnly").classList.toggle("hide", !!r.j.canSend);
+  $("input").placeholder = "Reply to " + (chatKind === "agy" ? "Antigravity" : "Claude") + "...";
+  const ms = r.j.messages || [], last = ms[ms.length - 1];
+  // A message you sent shows as "sent" until it turns up in the chat itself.
+  if (pending[id]) {
+    const yours = ms.filter(m => m.role === "you").slice(-8).map(m => m.text);
+    pending[id] = pending[id].filter(p => !yours.some(t => t.includes(p.text)) && Date.now() - p.at < 600000);
+  }
+  const s = ms.length + "|" + (last ? last.at + "|" + last.text.length : "") + "|" + r.j.found + "|" + (pending[id] || []).length;
+  if (s === chatSig) return;
+  const near = first || nearBottom();
+  chatSig = s;
+  const box = $("msgs"); box.replaceChildren();
+  if (!r.j.found) box.append(el("div", "empty", "No transcript for this chat yet."));
+  else if (!ms.length && !(pending[id] || []).length) box.append(el("div", "empty", "No messages yet."));
+  for (const m of ms) box.append(msgNode(m));
+  for (const p of pending[id] || []) {
+    const w = el("div", "msg user"); w.append(el("div", "bubble pending", p.text), el("div", "pend", "Sent · goes in when " + who(chatOf(id)) + " is free"));
+    box.append(w);
+  }
+  drawWorking();
+  if (near) scrollBottom();
+}
+function msgNode(m) {
+  if (m.role === "you") { const w = el("div", "msg user"); w.append(el("div", "bubble", m.text)); return w; }
+  const w = el("div", "msg ai");
+  if (m.cut) w.append(el("div", "cut", "The start of this reply is cut."));
+  const md = el("div", "md"); renderMd(m.text, md); w.append(md);
+  const acts = el("div", "acts"), cp = el("button");
+  cp.setAttribute("aria-label", "Copy"); cp.append(icon("copy", 16)); cp.onclick = () => copyText(m.text, cp);
+  acts.append(cp); w.append(acts);
+  return w;
+}
+function drawWorking() {
+  const c = route.view === "chat" ? chatOf(route.id) : null, box = $("work");
+  if (!c || c.status !== "working") { box.classList.add("hide"); return; }
+  box.replaceChildren(icon("spark", 18, 2.2), el("span", "shimmer", verb(c) + "..."));
+  box.firstChild.classList.add("spark");
+  box.classList.remove("hide");
+}
+function drawAsk() {
+  const area = $("askArea"); area.replaceChildren();
+  const c = route.view === "chat" ? chatOf(route.id) : null;
+  if (c && c.status === "needs" && c.ask) area.append(askBox(c));
+}
+// Copy works on plain http too (navigator.clipboard needs https, so fall back).
+async function copyText(t, btn) {
+  let ok = false;
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(t); ok = true; } } catch (e) {}
+  if (!ok) {
+    const ta = el("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.append(ta); ta.select(); try { ok = document.execCommand("copy"); } catch (e) {} ta.remove();
+  }
+  if (btn) { btn.replaceChildren(icon(ok ? "check" : "copy", 16)); setTimeout(() => btn.replaceChildren(icon("copy", 16)), 1400); }
+}
+
+// ---- Reply box ----
+const input = $("input"), coarse = matchMedia("(pointer:coarse)").matches;
+let cooling = false;
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, window.innerHeight * 0.4) + "px"; }
+function sendable() { $("send").disabled = cooling || !input.value.trim(); }
+input.addEventListener("input", () => { autosize(); sendable(); });
+input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !coarse) { e.preventDefault(); send(); } });
+$("composer").onsubmit = e => { e.preventDefault(); send(); };
+async function send() {
+  const text = input.value.trim(), id = route.id;
+  if (!text || !id || cooling) return;
+  cooling = true; sendable();
+  const r = await api("/api/say", { id, text });
+  if (r.ok) {
+    (pending[id] = pending[id] || []).push({ text, at: Date.now() });
+    input.value = ""; autosize(); $("cnote").textContent = "";
+    chatSig = ""; await loadChat(false); scrollBottom();
+  } else $("cnote").textContent = r.j.error || "Could not send.";
+  // The chat's mod picks up one message per 1.5 s; wait so a quick second one can't replace the first.
+  setTimeout(() => { cooling = false; sendable(); }, 2000);
+}
+
+// ---- A question from the chat ----
+function askBox(c) {
+  const a = c.ask, box = el("div", "ask");
+  if (a.kind !== "question" || a.chatOnly || !a.open) {
+    box.append(el("div", "h", a.kind === "question" ? "Question" : "Permission"));
+    box.append(el("div", "note", a.kind === "question" ? "The deck stopped waiting for this one. Answer it in the Claude app." : who(c) + " wants to use " + (a.tool || "a tool") + ". Allow or deny it in the app on your PC."));
+    if (a.detail) box.append(el("div", "mono", a.detail));
+    return box;
+  }
+  if (sent[a.id]) { box.append(el("div", "note", "Answer sent. The chat picks it up in a second.")); return box; }
+  const qs = a.questions || [];
+  picks[a.id] = picks[a.id] || qs.map(() => []);
+  other[a.id] = other[a.id] || qs.map(() => "");
+  const btn = el("button", "pbtn", "Send answer");
+  const ready = () => qs.every((q, i) => picks[a.id][i].length || other[a.id][i].trim());
+  qs.forEach((q, qi) => {
+    const wrap = el("div", "qb");
+    if (q.header) wrap.append(el("div", "h", q.header));
+    wrap.append(el("div", "q", q.question));
+    (q.options || []).forEach((o, oi) => {
+      const b = el("button", "opt" + (picks[a.id][qi].includes(oi) ? " on" : ""));
+      const tx = el("div"); tx.append(document.createTextNode(o.label)); if (o.description) tx.append(el("small", "", o.description));
+      b.append(el("span", "k", oi + 1), tx);
+      b.onclick = () => {
+        const p = picks[a.id][qi];
+        if (q.multiSelect) { const k = p.indexOf(oi); if (k >= 0) p.splice(k, 1); else p.push(oi); }
+        else { picks[a.id][qi] = p[0] === oi ? [] : [oi]; other[a.id][qi] = ""; }
+        drawAsk();
+      };
+      wrap.append(b);
+    });
+    const inp = el("input"); inp.placeholder = "Or type your own answer"; inp.value = other[a.id][qi];
+    inp.oninput = () => { other[a.id][qi] = inp.value; if (!q.multiSelect && inp.value.trim()) { picks[a.id][qi] = []; wrap.querySelectorAll(".opt").forEach(x => x.classList.remove("on")); } btn.disabled = !ready(); };
+    wrap.append(inp);
+    box.append(wrap);
+  });
+  btn.disabled = !ready();
+  btn.onclick = async () => {
+    const answers = {};
+    qs.forEach((q, qi) => {
+      const labels = picks[a.id][qi].slice().sort((x, y) => x - y).map(i => q.options[i].label);
+      const own = other[a.id][qi].trim();
+      answers[q.question] = (q.multiSelect ? labels.concat(own ? [own] : []) : (own ? [own] : labels)).join(", ");
+    });
+    btn.disabled = true;
+    const r = await api("/api/answer", { askId: a.id, answers });
+    if (r.ok) { sent[a.id] = true; drawAsk(); } else { btn.disabled = false; $("cnote").textContent = r.j.error || "Could not send."; }
+  };
+  const foot = el("div", "foot"); foot.append(btn); box.append(foot);
+  return box;
+}
+
+// ---- Markdown, built as DOM nodes (chat text is never parsed as HTML) ----
+function renderMd(src, root) {
+  const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+  const isFence = l => /^\s*```/.test(l), isList = l => /^\s*([-*+]|\d+[.)])\s+/.test(l), isHead = l => /^#{1,6}\s+/.test(l);
+  const isQuote = l => /^\s*>/.test(l), isHr = l => /^\s*([-*_])(\s*\1){2,}\s*$/.test(l);
+  const isSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    if (isFence(l)) {
+      const lang = l.trim().slice(3).trim(), buf = []; i++;
+      while (i < lines.length && !isFence(lines[i])) buf.push(lines[i++]);
+      i++; root.append(codeBlock(buf.join("\n"), lang)); continue;
+    }
+    if (isHead(l)) { const m = l.match(/^(#{1,6})\s+(.*)$/), h = el("h" + Math.min(4, m[1].length)); inline(m[2].replace(/\s+#+\s*$/, ""), h); root.append(h); i++; continue; }
+    if (isHr(l)) { root.append(el("hr")); i++; continue; }
+    if (l.includes("|") && i + 1 < lines.length && isSep(lines[i + 1])) {
+      const rows = [l]; i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(lines[i++]);
+      root.append(table(rows)); continue;
+    }
+    if (isQuote(l)) { const buf = []; while (i < lines.length && isQuote(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, "")); const q = el("blockquote"); renderMd(buf.join("\n"), q); root.append(q); continue; }
+    if (isList(l)) {
+      const ordered = /^\s*\d/.test(l), list = el(ordered ? "ol" : "ul");
+      if (ordered) { const n = parseInt(l, 10); if (n > 1) list.start = n; }
+      while (i < lines.length && (isList(lines[i]) || (lines[i].trim() && /^\s{2,}/.test(lines[i]) && !isFence(lines[i])))) {
+        const li0 = lines[i];
+        if (isList(li0)) {
+          const li = el("li"), ind = li0.match(/^\s*/)[0].length;
+          if (ind >= 2) li.style.marginLeft = Math.min(3, Math.floor(ind / 2)) + "em";
+          inline(li0.replace(/^\s*([-*+]|\d+[.)])\s+/, ""), li); list.append(li);
+        } else if (list.lastChild) { list.lastChild.append(document.createTextNode(" ")); inline(li0.trim(), list.lastChild); }
+        i++;
+      }
+      root.append(list); continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !isFence(lines[i]) && !isHead(lines[i]) && !isList(lines[i]) && !isQuote(lines[i]) && !isHr(lines[i])) buf.push(lines[i++].trim());
+    const p = el("p"); inline(buf.join(" "), p); root.append(p);
+  }
+}
+function codeBlock(code, lang) {
+  const pre = el("pre"), head = el("div", "lang"), cp = el("button");
+  cp.setAttribute("aria-label", "Copy code"); cp.append(icon("copy", 15)); cp.onclick = () => copyText(code, cp);
+  head.append(el("span", "", lang || "code"), cp);
+  pre.append(head, el("code", "", code));
+  return pre;
+}
+function table(rows) {
+  const t = el("table"), cells = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(s => s.trim());
+  const thead = el("thead"), hr = el("tr");
+  for (const c of cells(rows[0])) { const th = el("th"); inline(c, th); hr.append(th); }
+  thead.append(hr); t.append(thead);
+  const tb = el("tbody");
+  for (const r of rows.slice(1)) { const tr = el("tr"); for (const c of cells(r)) { const td = el("td"); inline(c, td); tr.append(td); } tb.append(tr); }
+  t.append(tb); return t;
+}
+function inline(text, parent) {
+  const re = /(`+)([^`]+?)\1|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*([^*\s][^*]*?)\*|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+    if (m[2] !== undefined) parent.append(el("code", "", m[2]));
+    else if (m[3] !== undefined) { const b = el("strong"); inline(m[3], b); parent.append(b); }
+    else if (m[4] !== undefined) parent.append(link(m[4], m[5]));
+    else if (m[6] !== undefined) { const e = el("em"); inline(m[6], e); parent.append(e); }
+    else if (m[7] !== undefined) parent.append(link(m[7], m[7]));
+    last = re.lastIndex;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+function link(label, href) { const a = el("a", "", label); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
+
+// ---- Deck view: agents-deck sheet critters, tiles fill the screen ----
+const sheet = new Image(); let meta = null;
+sheet.src = "/critters.png";
+fetch("/critters.json", { cache: "no-store" }).then(r => r.json()).then(j => { meta = j; renderDeck(); }).catch(() => {});
+let tick = 0;
+setInterval(() => {
+  tick = (tick + 1) % 25;
+  if (!meta || !sheet.complete || route.view !== "deck") return;
+  let k = 0; meta.ticks.forEach((t, i) => { if (t <= tick) k = i; });
+  for (const cv of document.querySelectorAll("#deck canvas")) {
+    if (cv._k === k) continue; cv._k = k;
+    const g = cv.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, cv.width, cv.height);
+    const row = Number(cv.dataset.row) + (cv.dataset.dark === "1" ? meta.darkRowOffset : 0);
+    g.drawImage(sheet, k * meta.frameW, row * meta.frameH, meta.frameW, meta.frameH, 0, 0, meta.frameW, meta.frameH);
+  }
+}, 50);
+function layoutDeck() {
+  const box = $("deck"), n = Math.max(1, box.querySelectorAll(".tile").length);
+  const W = box.clientWidth || window.innerWidth, H = window.innerHeight, gap = 4;
+  let best = { c: 1, r: n, s: 0, w: W, h: H };
+  for (let c = 1; c <= n; c++) {
+    const r = Math.ceil(n / c), w = (W - gap * (c - 1)) / c, h = (H - gap * (r - 1)) / r, s = Math.min(w, h * 1.25);
+    if (s > best.s) best = { c, r, s, w, h };
+  }
+  const st = document.documentElement.style;
+  st.setProperty("--deckH", H + "px");
+  st.setProperty("--cols", "repeat(" + best.c + ",1fr)");
+  st.setProperty("--critH", Math.round(Math.min(best.h * 0.48, best.w * 0.6 * 61 / 90)) + "px");
+  st.setProperty("--nmF", Math.round(Math.max(13, Math.min(40, best.h * 0.085, best.w * 0.06))) + "px");
+  st.setProperty("--lnF", Math.round(Math.max(11, Math.min(24, best.h * 0.055, best.w * 0.045))) + "px");
+}
+window.addEventListener("resize", () => { if (route.view === "deck") layoutDeck(); });
+document.addEventListener("fullscreenchange", () => setTimeout(() => { if (route.view === "deck") layoutDeck(); }, 150));
+function renderDeck() {
+  const box = $("deck"); box.replaceChildren();
+  if (!chats.length) { box.append(el("div", "empty", "No chats running.")); return; }
+  for (const c of chats) {
+    const loud = c.status === "needs" || c.status === "done";
+    const t = el("div", "tile " + (c.status || "") + (c.sleeping ? " sleep" : ""));
+    const cv = el("canvas"); cv.width = meta ? meta.frameW : 90; cv.height = meta ? meta.frameH : 61;
+    cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = loud ? "1" : "0";
+    t.append(cv, el("div", "nm", c.label || "chat"), el("div", "ln", c.line || c.status || ""));
+    t.onclick = () => go("#/chat/" + encodeURIComponent(c.id));
+    box.append(t);
+  }
+  if (route.view === "deck") layoutDeck();
+}
+
+// ---- Poll the deck ----
+async function refresh() {
+  let r;
+  try { r = await api("/api/state"); } catch (e) { $("ttlS").textContent = "Can't reach the deck"; return; }
+  if (r.status === 401) { setPaired(false); return; }
+  if (!r.ok) { $("ttlS").textContent = "The deck isn't answering"; return; }
+  chats = r.j.chats || [];
+  setPaired(true);
+  const s = JSON.stringify(chats.map(c => [c.id, c.label, c.status, c.activity, c.line, c.row, c.sleeping, c.kind, c.ask && c.ask.id, c.ask && c.ask.open]));
+  if (s === stateSig) return;
+  stateSig = s;
+  renderLists(); renderDeck(); drawHead();
+  if (route.view === "chat") { drawAsk(); drawWorking(); }
+}
+$("pairBtn").onclick = async () => {
+  const r = await api("/api/pair", { pin: $("pin").value.trim() });
+  if (r.ok) { $("pin").value = ""; $("pairNote").textContent = ""; refresh(); }
+  else $("pairNote").textContent = r.j.error || "Wrong PIN.";
+};
+$("pin").addEventListener("keydown", e => { if (e.key === "Enter") $("pairBtn").click(); });
+refresh();
+setInterval(refresh, 2000);
+</script></body></html>
