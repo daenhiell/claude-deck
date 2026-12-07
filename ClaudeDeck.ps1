@@ -47,6 +47,10 @@ public class DeckSpring : EasingFunctionBase {
     (Join-Path $env:USERPROFILE '.claude\plugins\store')
   )
   $GoneMs = 60000
+  # Antigravity cards have no heartbeat: keep them 6 h, and a card "working" with no hook
+  # for 3 min counts as done (its Stop hook may not fire on Windows).
+  $AgyGoneMs = 21600000
+  $AgyQuietMs = 180000
   # 2026-12-03 (user): a chat that is idle and unused for 10 minutes falls asleep (the white sleeping critter,
   # 'zzz sleeping'); it wakes when its status changes. The x on a tile removes it from the
   # deck until that chat's status changes again (hidden.json: id -> since).
@@ -117,8 +121,9 @@ public class DeckSpring : EasingFunctionBase {
   $script:FocusCache = @{}
   function Get-AppFocus {
     $res = @{}
-    if (-not (Test-Path $AppSessions)) { return $res }
-    foreach ($f in @(Get-ChildItem $AppSessions -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue)) {
+    # $AppSessionDirs is defined further down; this runs at startup before that line, so guard it.
+    $files = @(foreach ($d in @($AppSessionDirs)) { if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue } })
+    foreach ($f in $files) {
       $c = $script:FocusCache[$f.FullName]
       if (-not $c -or $c.mtime -ne $f.LastWriteTimeUtc.Ticks) {
         try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { continue }
@@ -191,6 +196,22 @@ public class DeckSpring : EasingFunctionBase {
         }
       }
     }
+    # Antigravity conversations (user, 2026-12-07): ag_hook.py keeps one card each in agy\.
+    $agyDir = Join-Path $Here 'agy'
+    if (Test-Path $agyDir) {
+      foreach ($file in Get-ChildItem $agyDir -Filter '*.json' -ErrorAction SilentlyContinue) {
+        try { $a = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
+        if (-not $a.id -or ($now - [double]$a.updatedAt) -gt $AgyGoneMs) { continue }
+        if ([string]$a.status -eq 'working' -and ($now - [double]$a.updatedAt) -gt $AgyQuietMs) { $a.status = 'done'; $a.activity = 'done'; $a.since = [double]$a.updatedAt }
+        $since = [double]$a.since
+        if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
+        $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
+        $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
+        $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
+        $a | Add-Member -NotePropertyName _key -NotePropertyValue '' -Force
+        $list += $a
+      }
+    }
     # The name the chat has in the app's sidebar, not its first prompt (user,
     # 2026-12-03: "dapat ung pangalan ng chat nakalagay jan").
     if ($list.Count) {
@@ -249,7 +270,8 @@ public class DeckSpring : EasingFunctionBase {
   function Set-Checked($a) {
     try {
       $json = Get-Content $a._file -Raw -Encoding UTF8 | ConvertFrom-Json
-      $card = $json.PSObject.Properties[$a._key].Value
+      # An Antigravity card is its own file; a Claude card is one key of the mod's store.
+      $card = $(if ([string]$a.kind -eq 'agy') { $json } else { $json.PSObject.Properties[$a._key].Value })
       if ($card -and $card.status -eq 'done') {
         $card.status = 'idle'
         $card.activity = 'checked'
@@ -281,7 +303,7 @@ public class DeckSpring : EasingFunctionBase {
 
   function Get-StatusLine($a) {
     $act = [string]$a.activity
-    $ctx = "$([int]$a.contextPct)% ctx"
+    $ctx = $(if ([string]$a.kind -eq 'agy') { 'antigravity' } else { "$([int]$a.contextPct)% ctx" })
     if ($a._sleeping) { return 'zzz sleeping' }
     switch ([string]$a.status) {
       'needs' {
@@ -392,49 +414,81 @@ public class DeckSpring : EasingFunctionBase {
   # straight here to claude"). The app's own session files map the chat's CLI
   # id (the card's id) to its app id; claude://claude.ai/epitaxy/<app id>
   # opens that chat.
-  $AppSessions = 'C:\Users\dindin\DesktopAppCloner\profiles\b68ff7e682834d41987da52e233b1ec4\claude-code-sessions'
+  # Every app index the deck searches. Searching only one profile missed the
+  # open chats (root cause found 2026-12-07: they live in the Claude-Data index).
+  $AppSessionDirs = @(
+    'C:\Users\dindin\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code-sessions',
+    'C:\Users\dindin\DesktopAppCloner\profiles\b68ff7e682834d41987da52e233b1ec4\claude-code-sessions',
+    'C:\Users\dindin\DesktopAppCloner\profiles\8ce52f0a3f2a47cf8369c70867090d01\claude-code-sessions')
   $script:AppIds = @{}
+  $script:AppDirOf = @{}
   function Get-AppSessionId([string]$cliId) {
     if ($script:AppIds.ContainsKey($cliId)) { return $script:AppIds[$cliId] }
-    if (-not (Test-Path $AppSessions)) { return $null }
-    $files = Get-ChildItem $AppSessions -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
-    foreach ($f in $files) {
-      try { $j = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { continue }
-      if ([string]$j.cliSessionId -eq $cliId -or [string]$j.lastAssistantCliSessionId -eq $cliId) {
-        $script:AppIds[$cliId] = [string]$j.sessionId
-        return [string]$j.sessionId
+    foreach ($dir in $AppSessionDirs) {
+      if (-not (Test-Path $dir)) { continue }
+      $files = Get-ChildItem $dir -Recurse -Depth 2 -Filter 'local_*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+      foreach ($f in $files) {
+        try { $j = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json } catch { continue }
+        if ([string]$j.cliSessionId -eq $cliId -or [string]$j.lastAssistantCliSessionId -eq $cliId) {
+          $script:AppIds[$cliId] = [string]$j.sessionId
+          $script:AppDirOf[$cliId] = $dir
+          return [string]$j.sessionId
+        }
       }
     }
     return $null
   }
 
+  # Opens Claude.exe for this account (optionally with a link). Through a hidden
+  # console (user, 2026-12-03: a PowerShell window full of Claude.exe cache errors
+  # opened on click): Claude.exe writes its log to whatever console it gets.
+  function Start-ThisAccountClaude([string]$url, [string]$prof) {
+    if (-not $prof) { return $false }
+    $exe = $null
+    $main = Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -like "*--user-data-dir=*$prof*" -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
+    if ($main) { $exe = $main.ExecutablePath }
+    if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
+    if (-not $exe) { return $false }
+    $args2 = "--headless `"$exe`" --user-data-dir=`"$prof`""
+    if ($url) { $args2 += " $url" }
+    Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList $args2 -WindowStyle Hidden
+    return $true
+  }
+
   function Open-InClaude($a) {
-    $sid = Get-AppSessionId ([string]$a.id)
-    if ($sid -match '^local_[A-Za-z0-9-]{8,80}$') {
-      # A bare claude:// link opens the default Claude, which is the user's
-      # other account (user, 2026-12-03). Hand the link to Claude.exe with
-      # this account's DesktopAppCloner profile, so the running window of
-      # the right account opens the chat.
-      $url = "claude://claude.ai/epitaxy/$sid"
-      try {
-        $prof = Split-Path -Parent $AppSessions
-        $exe = $null
-        $main = Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue |
-          Where-Object { $_.CommandLine -like "*--user-data-dir=*$prof*" -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
-        if ($main) { $exe = $main.ExecutablePath }
-        if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
-        # Through a hidden console (user, 2026-12-03: a PowerShell window full of
-        # Claude.exe cache errors opened on click): Claude.exe writes its log to
-        # whatever console it gets, so give it one nobody sees.
-        if ($exe) {
-          Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList "--headless `"$exe`" --user-data-dir=`"$prof`" $url" -WindowStyle Hidden
+    # An Antigravity chat: bring up Antigravity on that chat's folder (no link opens one conversation).
+    if ([string]$a.kind -eq 'agy') {
+      $exe = Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'
+      if (Test-Path $exe) {
+        try {
+          $dir = [string]$a.cwd
+          if ($dir -and (Test-Path -LiteralPath $dir)) { Start-Process $exe -ArgumentList ('"' + $dir + '"') } else { Start-Process $exe }
           return $true
-        }
+        } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) open antigravity failed: $_" }
+      }
+      Show-Chat "can't open Antigravity" 'Antigravity.exe was not found'
+      return $false
+    }
+    $cid = [string]$a.id
+    $sid = Get-AppSessionId $cid
+    if ($sid -match '^local_[A-Za-z0-9-]{8,80}$') {
+      try {
+        $url = "claude://claude.ai/epitaxy/$sid"
+        $dir = $script:AppDirOf[$cid]
+        # The default app (Store install, Claude-Data index) takes a bare link.
+        # The cloned profiles need their own Claude.exe, or the link opens the wrong account.
+        if (-not $dir -or $dir -like '*\Claude-Data\*') { Start-Process $url; return $true }
+        if (Start-ThisAccountClaude $url (Split-Path -Parent $dir)) { return $true }
         Start-Process $url; return $true
       }
       catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) open chat failed: $_" }
     }
-    Show-Chat "can't find that chat" 'it may be closed or archived in the app'
+    # The app's session index has no record of this chat yet (checked 2026-12-07:
+    # none of the deck's open chats were in it). Say so, and give the title to search for.
+    Add-Content -Path $Log -Value "$(Get-Date -Format s) no app session for cli id $($a.id) (label: $($a.label))"
+    $name = if ($a.label) { [string]$a.label } else { 'this chat' }
+    Show-Chat "not in the app's list yet" ("search the app for: " + $name)
     return $false
   }
 
@@ -683,11 +737,19 @@ public class DeckSpring : EasingFunctionBase {
 
   # The chat's last message to you, read from its transcript (the chat pane's last
   # assistant text). Reads only the file's tail, cached by the file's write time.
-  $ProjRoot = 'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\projects'
+  # Transcripts live in the CLI's projects folder (found 2026-12-07: the open chats
+  # are in ~\.claude\projects, not in the b68 profile this used to search).
+  $ProjRoots = @('C:\Users\dindin\.claude\projects',
+    'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\projects')
   $script:SaidCache = @{}
   function Get-LastSaid([string]$cli) {
     try {
-      $f = Get-ChildItem $ProjRoot -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+      $f = $null
+      foreach ($root in $ProjRoots) {
+        if (-not (Test-Path $root)) { continue }
+        $f = Get-ChildItem $root -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($f) { break }
+      }
       if (-not $f) { return '' }
       $c = $script:SaidCache[$cli]
       if ($c -and $c.mtime -eq $f.LastWriteTimeUtc.Ticks) { return $c.text }
@@ -723,8 +785,8 @@ public class DeckSpring : EasingFunctionBase {
   }
 
   function Open-ChatTile($a) {
-    [void](Open-InClaude $a)
-    if ($a.status -eq 'done') { Set-Checked $a; $script:Shown = ''; Update-Deck }
+    # Only mark it seen when the chat really opened; a failed jump used to clear the green anyway.
+    if ((Open-InClaude $a) -and $a.status -eq 'done') { Set-Checked $a; $script:Shown = ''; Update-Deck }
   }
 
   function New-EmptyTile {
@@ -744,7 +806,7 @@ public class DeckSpring : EasingFunctionBase {
     try {
       $rows = @($list | ForEach-Object {
         $i = $script:CharOf[[string]$_.id]
-        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }) }
+        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }); kind = $(if ($_.kind) { [string]$_.kind } else { 'claude' }) }
       })
       $json = ConvertTo-Json -InputObject @{ at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); chats = $rows } -Depth 4 -Compress
       $tmp = Join-Path $Here 'phone-view.json.tmp'
@@ -755,8 +817,10 @@ public class DeckSpring : EasingFunctionBase {
 
   function Update-Deck {
     $list = @(Get-Agents)
-    $sig = ($list | ForEach-Object { "$($_.id)|$($_.label)|$($_.status)|$($_._sleeping)|$($_.activity)|$($_.contextPct)|$($_.hue)|$($_.ask.id)|$($_.ask.open)" }) -join ';'
-    if ($sig -eq $script:Shown -and $tiles.Children.Count -gt 0) { return }
+    # 'v:' prefix so an empty deck's signature never equals the '' that forces a rebuild
+    # (before, an empty deck rebuilt and rewrote phone-view.json every 2 s).
+    $sig = 'v:' + (($list | ForEach-Object { "$($_.id)|$($_.label)|$($_.status)|$($_._sleeping)|$($_.activity)|$($_.contextPct)|$($_.hue)|$($_.ask.id)|$($_.ask.open)" }) -join ';')
+    if ($sig -eq $script:Shown) { return }
     $script:Shown = $sig
 
     # When each chat finished, as this deck first saw it: it celebrates for

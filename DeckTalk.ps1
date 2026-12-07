@@ -221,7 +221,8 @@ function Set-MicButton {
 
 # One chip per live chat; the one that gets the message is white.
 function Update-TalkChats {
-  $list = @(Get-Agents)
+  # Antigravity chats can't take messages (no mod there), so they get no chip.
+  $list = @(Get-Agents | Where-Object { [string]$_.kind -ne 'agy' })
   $talkChats.Children.Clear()
   if ($list.Count -eq 0) {
     $none = New-Object System.Windows.Controls.TextBlock
@@ -369,7 +370,7 @@ function Start-Phone {
   $stores = (@($StoreDirs | Where-Object { Test-Path $_ })) -join ';'
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $Python
-  $psi.Arguments = "`"$(Join-Path $Here 'phone.py')`" --port $([int]$script:Settings.phonePort) --host $([string]$script:Settings.phoneHost) --dir `"$DeckDir`" --stores `"$stores`" --parent $PID"
+  $psi.Arguments = "`"$(Join-Path $Here 'phone.py')`" --port $([int]$script:Settings.phonePort) --host $([string]$script:Settings.phoneHost) --dir `"$DeckDir`" --stores `"$stores`" --projects `"$((@($ProjRoots) | Where-Object { $_ -and (Test-Path $_) }) -join ';')`" --parent $PID"
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   try { $script:PhoneProc = [System.Diagnostics.Process]::Start($psi) }

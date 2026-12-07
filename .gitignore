@@ -1,4 +1,6 @@
 say/
+agy/
+__pycache__/
 answers/
 *.log
 phone-devices.json
