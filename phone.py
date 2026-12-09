@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                  "background_color": "#262624", "theme_color": "#262624",
                  "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}
             return self.reply(200, m, "application/manifest+json")
-        if path in ("/logo.png", "/icon-512.png", "/critters.png", "/critters.json"):
+        if path in ("/logo.png", "/icon-512.png", "/claude.png", "/critters.png", "/critters.json"):
             name = path[1:]
             try:
                 with open(os.path.join(DECK, name), "rb") as f:

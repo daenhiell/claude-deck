@@ -152,15 +152,15 @@ body.deckmode #bar{display:none}
 /* Chat heads, Messenger style (user, 2026-12-09: "parang messenger"). A round bubble floats
    over every screen; drag it anywhere, it snaps to the side. Tap: the chats line up as heads
    along the top. Drag it onto the x at the bottom to put it away until the next chat finishes. */
-#bubble{position:fixed;left:0;top:0;width:58px;height:58px;border-radius:50%;z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;
-  background:#1A1918;box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.06);display:grid;place-items:center;
+#bubble{position:fixed;left:0;top:0;width:48px;height:48px;border-radius:50%;z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;
+  background:#D97757;box-shadow:0 5px 16px rgba(0,0,0,.45);padding:0;
   transition:transform .32s cubic-bezier(.2,.9,.25,1.25),opacity .2s;will-change:transform}
 #bubble.drag{transition:none}
 #bubble.off{opacity:0;pointer-events:none}
-#bubble img{width:40px;height:40px;image-rendering:pixelated;pointer-events:none}
+#bubble img{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;scale:1.12;pointer-events:none}
 #bubble.pop{animation:bpop .6s cubic-bezier(.3,1.6,.5,1)}
 @keyframes bpop{30%{scale:1.25}60%{scale:.92}}
-.badge{position:absolute;top:-3px;right:-3px;min-width:21px;height:21px;padding:0 6px;border-radius:11px;background:#F02849;color:#fff;font-size:12px;font-weight:700;line-height:21px;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#F02849;color:#fff;font-size:11px;font-weight:700;line-height:19px;text-align:center;box-shadow:0 0 0 2px var(--bg)}
 .badge:empty{display:none}
 #peek{position:fixed;z-index:39;max-width:min(64vw,260px);padding:9px 13px;border-radius:18px;background:var(--ink);color:#111;font-size:14px;line-height:1.3;
   box-shadow:0 6px 18px rgba(0,0,0,.4);opacity:0;transform:scale(.85);transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.25,1.3);pointer-events:none}
@@ -170,23 +170,31 @@ body.deckmode #bar{display:none}
   background:rgba(40,40,40,.85);border:2px solid rgba(255,255,255,.35);display:grid;place-items:center;color:#fff;opacity:0;transform:translateY(30px);transition:.2s;pointer-events:none}
 #dropX.on{opacity:1;transform:none}
 #dropX.hot{background:#F02849;border-color:#F02849;transform:scale(1.18)}
-#heads{position:fixed;inset:0;z-index:37;background:rgba(10,10,10,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .2s}
-#heads.on{opacity:1;pointer-events:auto}
-#headRow{display:flex;gap:14px;overflow-x:auto;padding:calc(18px + env(safe-area-inset-top)) 18px 14px 18px;scrollbar-width:none}
-#headRow::-webkit-scrollbar{display:none}
-.head{flex:none;width:64px;display:flex;flex-direction:column;align-items:center;gap:6px;opacity:0;transform:translateY(-14px) scale(.6);transition:opacity .25s,transform .35s cubic-bezier(.2,.9,.25,1.3)}
-#heads.on .head{opacity:1;transform:none}
-.hc{position:relative;width:58px;height:58px;border-radius:50%;padding:3px;background:var(--line2)}
-.hc.needs{background:var(--needs)}.hc.done{background:#22C55E}
-.hc.working{background:conic-gradient(var(--ink) 0 25%,var(--line2) 0 100%);animation:spin 1.2s linear infinite}
-.hc.working .hi{animation:spin 1.2s linear infinite reverse}
-@keyframes spin{to{rotate:1turn}}
-.hi{width:100%;height:100%;border-radius:50%;background:var(--raise);display:grid;place-items:center;overflow:hidden}
-.hc.needs .hi,.hc.done .hi{background:#1A1918}
-.hi canvas{width:44px;image-rendering:pixelated;image-rendering:crisp-edges}
-.head .hn{font-size:12px;color:var(--ink);max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.head .hs{font-size:11px;color:var(--dim);margin-top:-5px}
-#headsEmpty{color:var(--ink2);padding:8px 22px;font-size:14px}
+/* Tap the bubble: the deck grows out of it, like the floating deck on the PC (user, 2026-12-09:
+   "lalabasan siya sa ano niya, parang ito yung Claude dito sa computer"). */
+#popScrim{position:fixed;inset:0;z-index:36;display:none}
+#popScrim.on{display:block}
+#pop{position:fixed;z-index:37;width:max-content;min-width:210px;max-width:calc(100vw - 20px);max-height:62vh;display:flex;flex-direction:column;
+  background:#0B0B0B;border:1px solid #2A2A2A;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.6);overflow:hidden;
+  opacity:0;transform:scale(.16);pointer-events:none;transition:transform .38s cubic-bezier(.2,.9,.25,1.12),opacity .18s}
+#pop.on{opacity:1;transform:none;pointer-events:auto}
+#popHead{width:0;min-width:100%;display:flex;align-items:center;gap:8px;padding:10px 12px 8px;font-size:13px;font-weight:600}
+#popHead img{width:20px;height:20px;border-radius:6px}
+#popHead>span:first-of-type{white-space:nowrap}
+#popCount{display:none;font-size:11.5px;font-weight:400;color:var(--dim)}
+#popAll{flex:none;margin-left:auto!important;font-size:11.5px;color:var(--ink2);border:1px solid #2E2E2E;border-radius:7px;padding:3px 8px;margin-left:6px}
+#popGrid{display:grid;align-content:start;justify-content:center;min-height:0;grid-template-columns:repeat(var(--pc,2),84px);gap:3px;padding:0 6px 6px;overflow-y:auto;overflow-x:hidden}
+.pt{position:relative;overflow:hidden;height:80px;background:#181818;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 6px;
+  opacity:0;transform:translateY(-6px);transition:opacity .25s,transform .3s ease-out}
+#pop.on .pt{opacity:1;transform:none}
+.pt.needs{background:var(--needs)}.pt.done{background:#22C55E}
+.pt canvas{width:52%;image-rendering:pixelated;image-rendering:crisp-edges;margin-bottom:6%}
+.pt.sleep canvas{opacity:.55}
+.pt .nm{font-size:11.5px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt .ln{font-size:10px;color:var(--dim);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt.needs .nm,.pt.needs .ln,.pt.done .nm,.pt.done .ln{color:#0A0A0A}
+.pt.working::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:40%;background:var(--ink);animation:run 1.6s linear infinite}
+#popEmpty{color:var(--dim);font-size:13px;padding:14px 12px 16px}
 </style></head><body>
 <section id="pair" class="hide">
   <img src="/logo.png" alt="">
@@ -228,10 +236,14 @@ body.deckmode #bar{display:none}
   </main>
   <section id="deck" class="hide"></section>
   <button id="toBottom" class="hide" aria-label="Scroll to bottom"></button>
-  <div id="heads"><div id="headRow"></div><div id="headsEmpty" class="hide">No chats running right now.</div></div>
+  <div id="popScrim"></div>
+  <div id="pop" role="dialog" aria-label="Claude Deck">
+    <div id="popHead"><img src="/claude.png" alt=""><span>Claude Deck</span><span id="popCount"></span><button id="popAll">All</button></div>
+    <div id="popGrid"></div><div id="popEmpty" class="hide">No chats running right now.</div>
+  </div>
   <div id="peek" role="status"></div>
   <div id="dropX" aria-hidden="true"></div>
-  <button id="bubble" aria-label="Chat heads"><img src="/logo.png" alt=""><span class="badge" id="bBadge"></span></button>
+  <button id="bubble" aria-label="Claude Deck"><img src="/claude.png" alt=""><span class="badge" id="bBadge"></span></button>
 </div>
 <script>
 "use strict";
@@ -599,7 +611,7 @@ fetch("/critters.json", { cache: "no-store" }).then(r => r.json()).then(j => { m
 let tick = 0;
 function drawFrames(force) {
   if (!meta || !sheet.complete) return;
-  const sel = (route.view === "deck" ? "#deck canvas," : "") + (heads.classList.contains("on") ? "#headRow canvas" : "");
+  const sel = (route.view === "deck" ? "#deck canvas," : "") + (heads.classList.contains("on") ? "#popGrid canvas" : "");
   if (!sel.replace(/,$/, "")) return;
   let k = 0; meta.ticks.forEach((t, i) => { if (t <= tick) k = i; });
   for (const cv of document.querySelectorAll(sel.replace(/,$/, ""))) {
@@ -645,9 +657,9 @@ function renderDeck() {
 
 
 // ---- Chat heads (Messenger style) ----
-const bubble = $("bubble"), heads = $("heads"), peek = $("peek"), dropX = $("dropX");
+const bubble = $("bubble"), heads = $("pop"), peek = $("peek"), dropX = $("dropX");
 dropX.append(icon("x", 22, 2.4));
-const BW = 58, EDGE = 8;
+const BW = 48, EDGE = 8;
 let bpos = (() => { try { return JSON.parse(localStorage.getItem("bubblePos")) || null; } catch (e) { return null; } })();
 function placeBubble(snap) {
   const W = window.innerWidth, H = window.innerHeight;
@@ -658,26 +670,47 @@ function placeBubble(snap) {
   if (snap !== false) bpos.y = top;
 }
 function headsOpen(on) {
+  if (on) {
+    hidePeek(); drawHeads();
+    // The panel's corner sits on the bubble and grows out of it: right side opens leftward, low opens upward.
+    const r = bubble.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, st = heads.style;
+    const up = r.top > H / 2, right = bpos.side !== "l";
+    st.left = right ? "auto" : Math.max(10, r.left) + "px";
+    st.right = right ? Math.max(10, W - r.right) + "px" : "auto";
+    st.top = up ? "auto" : (r.bottom + 8) + "px";
+    st.bottom = up ? (H - r.top + 8) + "px" : "auto";
+    st.transformOrigin = (right ? "right " : "left ") + (up ? "bottom" : "top");
+    // Never past the screen: only the room between the bubble and the edge it opens toward.
+    st.maxHeight = Math.max(160, Math.min(H * 0.62, up ? r.top - 18 : H - r.bottom - 18)) + "px";
+  }
   heads.classList.toggle("on", on);
-  if (on) { hidePeek(); drawHeads(); }
+  $("popScrim").classList.toggle("on", on);
 }
 function goChat(id) { headsOpen(false); go("#/chat/" + encodeURIComponent(id)); }
-heads.onclick = e => { if (e.target === heads || e.target.id === "headRow") headsOpen(false); };
+$("popScrim").onclick = () => headsOpen(false);
+$("popAll").onclick = () => { headsOpen(false); go("#/"); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") headsOpen(false); });
+window.addEventListener("hashchange", () => headsOpen(false));
 function drawHeads() {
-  const row = $("headRow"); row.replaceChildren();
+  const grid = $("popGrid"); grid.replaceChildren();
   const order = { needs: 0, done: 1, working: 2 };
   const list = [...chats].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
-  $("headsEmpty").classList.toggle("hide", list.length > 0);
+  $("popEmpty").classList.toggle("hide", list.length > 0);
+  grid.style.setProperty("--pc", Math.max(1, Math.min(3, list.length)));
+  const n = s => list.filter(c => c.status === s).length, parts = [];
+  if (n("needs")) parts.push(n("needs") + " need you");
+  if (n("working")) parts.push(n("working") + " busy");
+  if (n("done")) parts.push(n("done") + " done");
+  $("popCount").textContent = parts.join(" · ") || (list.length ? "all idle" : "");
   list.forEach((c, i) => {
-    const h = el("button", "head"); h.style.transitionDelay = (i * 35) + "ms";
-    const ring = el("div", "hc " + (c.sleeping ? "" : c.status || "")), inner = el("div", "hi");
+    const loud = c.status === "needs" || c.status === "done";
+    const t = el("button", "pt " + (c.status || "") + (c.sleeping ? " sleep" : ""));
+    t.style.transitionDelay = (90 + i * 30) + "ms";
     const cv = el("canvas"); cv.width = meta ? meta.frameW : 90; cv.height = meta ? meta.frameH : 61;
-    cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = "0"; cv._k = -1;
-    inner.append(cv); ring.append(inner);
-    if (c.status === "needs" || c.status === "done") ring.append(el("span", "badge", c.status === "needs" ? "!" : "1"));
-    h.append(ring, el("div", "hn", c.label || "chat"), el("div", "hs", c.status === "needs" ? "needs you" : c.status === "done" ? "done" : c.status === "working" ? "working" : c.sleeping ? "asleep" : "idle"));
-    h.onclick = () => goChat(c.id);
-    row.append(h);
+    cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = loud ? "1" : "0"; cv._k = -1;
+    t.append(cv, el("div", "nm", c.label || "chat"), el("div", "ln", c.line || lineFor(c)));
+    t.onclick = () => goChat(c.id);
+    grid.append(t);
   });
   drawFrames(true);
 }
