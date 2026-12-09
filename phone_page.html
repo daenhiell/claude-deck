@@ -3,7 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#262624">
 <link rel="icon" href="/logo.png">
-<link rel="apple-touch-icon" href="/logo.png">
+<link rel="apple-touch-icon" href="/icon-512.png">
+<link rel="manifest" href="/manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Claude Deck">
 <title>Claude Deck</title>
 <!-- Phone page, Claude-app look (user, 2026-12-07: "make the interface look actually
      like claude and function like claude"). Served by phone.py. All text goes in
@@ -145,6 +149,44 @@ body.deckmode #bar{display:none}
 .tile.sleep canvas{opacity:.55}
 .tile.working::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:40%;background:var(--ink);animation:run 1.6s linear infinite}
 @keyframes run{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+/* Chat heads, Messenger style (user, 2026-12-09: "parang messenger"). A round bubble floats
+   over every screen; drag it anywhere, it snaps to the side. Tap: the chats line up as heads
+   along the top. Drag it onto the x at the bottom to put it away until the next chat finishes. */
+#bubble{position:fixed;left:0;top:0;width:58px;height:58px;border-radius:50%;z-index:40;touch-action:none;user-select:none;-webkit-user-select:none;
+  background:#1A1918;box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.06);display:grid;place-items:center;
+  transition:transform .32s cubic-bezier(.2,.9,.25,1.25),opacity .2s;will-change:transform}
+#bubble.drag{transition:none}
+#bubble.off{opacity:0;pointer-events:none}
+#bubble img{width:40px;height:40px;image-rendering:pixelated;pointer-events:none}
+#bubble.pop{animation:bpop .6s cubic-bezier(.3,1.6,.5,1)}
+@keyframes bpop{30%{scale:1.25}60%{scale:.92}}
+.badge{position:absolute;top:-3px;right:-3px;min-width:21px;height:21px;padding:0 6px;border-radius:11px;background:#F02849;color:#fff;font-size:12px;font-weight:700;line-height:21px;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+.badge:empty{display:none}
+#peek{position:fixed;z-index:39;max-width:min(64vw,260px);padding:9px 13px;border-radius:18px;background:var(--ink);color:#111;font-size:14px;line-height:1.3;
+  box-shadow:0 6px 18px rgba(0,0,0,.4);opacity:0;transform:scale(.85);transition:opacity .2s,transform .25s cubic-bezier(.2,.9,.25,1.3);pointer-events:none}
+#peek.on{opacity:1;transform:none;pointer-events:auto}
+#peek b{display:block;font-size:12.5px;font-weight:600;color:#555}
+#dropX{position:fixed;left:50%;bottom:calc(36px + env(safe-area-inset-bottom));width:56px;height:56px;margin-left:-28px;border-radius:50%;z-index:38;
+  background:rgba(40,40,40,.85);border:2px solid rgba(255,255,255,.35);display:grid;place-items:center;color:#fff;opacity:0;transform:translateY(30px);transition:.2s;pointer-events:none}
+#dropX.on{opacity:1;transform:none}
+#dropX.hot{background:#F02849;border-color:#F02849;transform:scale(1.18)}
+#heads{position:fixed;inset:0;z-index:37;background:rgba(10,10,10,.72);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .2s}
+#heads.on{opacity:1;pointer-events:auto}
+#headRow{display:flex;gap:14px;overflow-x:auto;padding:calc(18px + env(safe-area-inset-top)) 18px 14px 18px;scrollbar-width:none}
+#headRow::-webkit-scrollbar{display:none}
+.head{flex:none;width:64px;display:flex;flex-direction:column;align-items:center;gap:6px;opacity:0;transform:translateY(-14px) scale(.6);transition:opacity .25s,transform .35s cubic-bezier(.2,.9,.25,1.3)}
+#heads.on .head{opacity:1;transform:none}
+.hc{position:relative;width:58px;height:58px;border-radius:50%;padding:3px;background:var(--line2)}
+.hc.needs{background:var(--needs)}.hc.done{background:#22C55E}
+.hc.working{background:conic-gradient(var(--ink) 0 25%,var(--line2) 0 100%);animation:spin 1.2s linear infinite}
+.hc.working .hi{animation:spin 1.2s linear infinite reverse}
+@keyframes spin{to{rotate:1turn}}
+.hi{width:100%;height:100%;border-radius:50%;background:var(--raise);display:grid;place-items:center;overflow:hidden}
+.hc.needs .hi,.hc.done .hi{background:#1A1918}
+.hi canvas{width:44px;image-rendering:pixelated;image-rendering:crisp-edges}
+.head .hn{font-size:12px;color:var(--ink);max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head .hs{font-size:11px;color:var(--dim);margin-top:-5px}
+#headsEmpty{color:var(--ink2);padding:8px 22px;font-size:14px}
 </style></head><body>
 <section id="pair" class="hide">
   <img src="/logo.png" alt="">
@@ -186,6 +228,10 @@ body.deckmode #bar{display:none}
   </main>
   <section id="deck" class="hide"></section>
   <button id="toBottom" class="hide" aria-label="Scroll to bottom"></button>
+  <div id="heads"><div id="headRow"></div><div id="headsEmpty" class="hide">No chats running right now.</div></div>
+  <div id="peek" role="status"></div>
+  <div id="dropX" aria-hidden="true"></div>
+  <button id="bubble" aria-label="Chat heads"><img src="/logo.png" alt=""><span class="badge" id="bBadge"></span></button>
 </div>
 <script>
 "use strict";
@@ -197,7 +243,7 @@ const ICONS = {
   up: "M12 19V5M5.5 11.5L12 5l6.5 6.5", down: "M12 5v14M5.5 12.5L12 19l6.5-6.5",
   copy: "M9 9h10v10H9zM15 9V5H5v10h4", check: "M5 12.5l4.5 4.5L19 7.5",
   chat: "M4 5h16v11H9l-5 4z", full: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
-  spark: "M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7"
+  spark: "M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7", x: "M6 6l12 12M18 6L6 18"
 };
 function icon(name, size, width) {
   const s = document.createElementNS(NS, "svg");
@@ -551,18 +597,20 @@ const sheet = new Image(); let meta = null;
 sheet.src = "/critters.png";
 fetch("/critters.json", { cache: "no-store" }).then(r => r.json()).then(j => { meta = j; renderDeck(); }).catch(() => {});
 let tick = 0;
-setInterval(() => {
-  tick = (tick + 1) % 25;
-  if (!meta || !sheet.complete || route.view !== "deck") return;
+function drawFrames(force) {
+  if (!meta || !sheet.complete) return;
+  const sel = (route.view === "deck" ? "#deck canvas," : "") + (heads.classList.contains("on") ? "#headRow canvas" : "");
+  if (!sel.replace(/,$/, "")) return;
   let k = 0; meta.ticks.forEach((t, i) => { if (t <= tick) k = i; });
-  for (const cv of document.querySelectorAll("#deck canvas")) {
+  for (const cv of document.querySelectorAll(sel.replace(/,$/, ""))) {
     if (cv._k === k) continue; cv._k = k;
     const g = cv.getContext("2d"); g.imageSmoothingEnabled = false;
     g.clearRect(0, 0, cv.width, cv.height);
     const row = Number(cv.dataset.row) + (cv.dataset.dark === "1" ? meta.darkRowOffset : 0);
     g.drawImage(sheet, k * meta.frameW, row * meta.frameH, meta.frameW, meta.frameH, 0, 0, meta.frameW, meta.frameH);
   }
-}, 50);
+}
+setInterval(() => { tick = (tick + 1) % 25; drawFrames(); }, 50);
 function layoutDeck() {
   const box = $("deck"), n = Math.max(1, box.querySelectorAll(".tile").length);
   const W = box.clientWidth || window.innerWidth, H = window.innerHeight, gap = 4;
@@ -595,6 +643,118 @@ function renderDeck() {
   if (route.view === "deck") layoutDeck();
 }
 
+
+// ---- Chat heads (Messenger style) ----
+const bubble = $("bubble"), heads = $("heads"), peek = $("peek"), dropX = $("dropX");
+dropX.append(icon("x", 22, 2.4));
+const BW = 58, EDGE = 8;
+let bpos = (() => { try { return JSON.parse(localStorage.getItem("bubblePos")) || null; } catch (e) { return null; } })();
+function placeBubble(snap) {
+  const W = window.innerWidth, H = window.innerHeight;
+  if (!bpos) bpos = { side: "r", y: H * 0.62 };
+  const top = Math.max(EDGE + 40, Math.min(H - BW - 90, bpos.y));
+  const x = snap === false ? bpos.x : (bpos.side === "l" ? EDGE : W - BW - EDGE);
+  bubble.style.transform = `translate(${x}px,${snap === false ? bpos.y : top}px)`;
+  if (snap !== false) bpos.y = top;
+}
+function headsOpen(on) {
+  heads.classList.toggle("on", on);
+  if (on) { hidePeek(); drawHeads(); }
+}
+function goChat(id) { headsOpen(false); go("#/chat/" + encodeURIComponent(id)); }
+heads.onclick = e => { if (e.target === heads || e.target.id === "headRow") headsOpen(false); };
+function drawHeads() {
+  const row = $("headRow"); row.replaceChildren();
+  const order = { needs: 0, done: 1, working: 2 };
+  const list = [...chats].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
+  $("headsEmpty").classList.toggle("hide", list.length > 0);
+  list.forEach((c, i) => {
+    const h = el("button", "head"); h.style.transitionDelay = (i * 35) + "ms";
+    const ring = el("div", "hc " + (c.sleeping ? "" : c.status || "")), inner = el("div", "hi");
+    const cv = el("canvas"); cv.width = meta ? meta.frameW : 90; cv.height = meta ? meta.frameH : 61;
+    cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = "0"; cv._k = -1;
+    inner.append(cv); ring.append(inner);
+    if (c.status === "needs" || c.status === "done") ring.append(el("span", "badge", c.status === "needs" ? "!" : "1"));
+    h.append(ring, el("div", "hn", c.label || "chat"), el("div", "hs", c.status === "needs" ? "needs you" : c.status === "done" ? "done" : c.status === "working" ? "working" : c.sleeping ? "asleep" : "idle"));
+    h.onclick = () => goChat(c.id);
+    row.append(h);
+  });
+  drawFrames(true);
+}
+function setBadge() {
+  const n = chats.filter(c => c.status === "needs" || c.status === "done").length;
+  $("bBadge").textContent = n ? String(n) : "";
+  document.title = (n ? "(" + n + ") " : "") + "Claude Deck";
+  try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (e) {}
+}
+// Drag: follow the finger, snap to the nearest side on release. A short touch is a tap.
+let drag = null;
+bubble.addEventListener("pointerdown", e => {
+  drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+  bubble.setPointerCapture(e.pointerId);
+});
+bubble.addEventListener("pointermove", e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+  if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+  if (!drag.moved) { drag.moved = true; bubble.classList.add("drag"); dropX.classList.add("on"); hidePeek(); headsOpen(false); }
+  bpos = { side: bpos.side, x: e.clientX - BW / 2, y: e.clientY - BW / 2 };
+  placeBubble(false);
+  const r = dropX.getBoundingClientRect();
+  drag.hot = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) < 60;
+  dropX.classList.toggle("hot", drag.hot);
+});
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null;
+  bubble.classList.remove("drag"); dropX.classList.remove("on", "hot");
+  if (!d.moved) { headsOpen(!heads.classList.contains("on")); return; }
+  bpos.side = e.clientX < window.innerWidth / 2 ? "l" : "r";
+  if (d.hot) { bubble.classList.add("off"); bpos.y = window.innerHeight * 0.62; }
+  placeBubble(true);
+  try { localStorage.setItem("bubblePos", JSON.stringify({ side: bpos.side, y: bpos.y })); } catch (e2) {}
+}
+bubble.addEventListener("pointerup", endDrag);
+bubble.addEventListener("pointercancel", endDrag);
+window.addEventListener("resize", () => placeBubble(true));
+placeBubble(true);
+// A chat just finished or needs you: the bubble comes back, bounces, and shows a preview.
+let peekTimer = null, peekId = "";
+function hidePeek() { peek.classList.remove("on"); clearTimeout(peekTimer); }
+function showPeek(c) {
+  bubble.classList.remove("off");
+  peekId = c.id;
+  peek.replaceChildren(el("b", "", c.status === "needs" ? "Needs you" : "Done"), document.createTextNode(c.label || "A chat"));
+  const r = bubble.getBoundingClientRect();
+  peek.style.top = (r.top + 6) + "px";
+  if (bpos.side === "l") { peek.style.left = (r.right + 10) + "px"; peek.style.right = "auto"; peek.style.transformOrigin = "left center"; }
+  else { peek.style.right = (window.innerWidth - r.left + 10) + "px"; peek.style.left = "auto"; peek.style.transformOrigin = "right center"; }
+  peek.classList.add("on");
+  bubble.classList.remove("pop"); void bubble.offsetWidth; bubble.classList.add("pop");
+  clearTimeout(peekTimer); peekTimer = setTimeout(hidePeek, 5000);
+}
+peek.onclick = () => { hidePeek(); if (peekId) goChat(peekId); };
+let lastStatus = null;
+function noticeChanges() {
+  const now = {}; for (const c of chats) now[c.id] = c.status;
+  if (lastStatus) {
+    const fresh = chats.filter(c => (c.status === "needs" || c.status === "done") && lastStatus[c.id] !== c.status);
+    if (fresh.length) {
+      const c = fresh.find(x => x.status === "needs") || fresh[0];
+      if (!(route.view === "chat" && route.id === c.id)) showPeek(c);
+      try { if (navigator.vibrate) navigator.vibrate(c.status === "needs" ? [90, 60, 90, 60, 90] : [70, 50, 70]); } catch (e) {}
+      // A real notification only works on https (secure context); on home Wi-Fi the ntfy push does this.
+      try {
+        if (document.hidden && window.Notification && Notification.permission === "granted")
+          new Notification((c.label || "A chat") + (c.status === "needs" ? " needs you" : " is done"), { icon: "/icon-512.png", tag: c.id });
+      } catch (e) {}
+    }
+  }
+  lastStatus = now;
+  setBadge();
+  if (heads.classList.contains("on")) drawHeads();
+}
+
 // ---- Poll the deck ----
 async function refresh() {
   let r;
@@ -606,6 +766,7 @@ async function refresh() {
   const s = JSON.stringify(chats.map(c => [c.id, c.label, c.status, c.activity, c.line, c.row, c.sleeping, c.kind, c.ask && c.ask.id, c.ask && c.ask.open]));
   if (s === stateSig) return;
   stateSig = s;
+  noticeChanges();
   renderLists(); renderDeck(); drawHead();
   if (route.view === "chat") { drawAsk(); drawWorking(); }
 }

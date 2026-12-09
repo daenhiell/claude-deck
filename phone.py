@@ -20,8 +20,10 @@ import os
 import re
 import secrets
 import sys
+import socket
 import threading
 import time
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -267,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'")
+                         "default-src 'none'; manifest-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -291,7 +293,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self.reply(200, page(), "text/html")
-        if path in ("/logo.png", "/critters.png", "/critters.json"):
+        if path == "/manifest.json":
+            # shortcut: home-screen install only, no offline cache; upgrade if push or offline is wanted
+            m = {"name": "Claude Deck", "short_name": "Deck", "start_url": "/", "display": "standalone",
+                 "background_color": "#262624", "theme_color": "#262624",
+                 "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}
+            return self.reply(200, m, "application/manifest+json")
+        if path in ("/logo.png", "/icon-512.png", "/critters.png", "/critters.json"):
             name = path[1:]
             try:
                 with open(os.path.join(DECK, name), "rb") as f:
@@ -398,6 +406,98 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, {"ok": True})
 
 
+# ---- Phone notifications (user, 2026-12-09: "mag-notif siya kapag tapos na yung task mo") ----
+# A push through ntfy (the ntfy app on the phone, subscribed to the topic in General) when a chat
+# finishes or needs you. Works away from home Wi-Fi. ntfy.sh is public: anyone who knows the topic
+# can read the pushes, so the topic is long and random and chat names are only sent if switched on.
+SETTINGS = os.path.join(DECK, "settings.json")
+TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def notify_settings():
+    try:
+        with open(SETTINGS, encoding="utf-8-sig") as f:
+            s = json.load(f)
+    except (OSError, ValueError):
+        return None
+    topic = str(s.get("notifyTopic") or "")
+    if not s.get("phoneNotify") or not TOPIC_RE.match(topic):
+        return None
+    server = str(s.get("notifyServer") or "https://ntfy.sh").rstrip("/")
+    if not server.startswith("https://"):
+        return None
+    return {"server": server, "topic": topic, "titles": bool(s.get("notifyTitles"))}
+
+
+def lan_ip():
+    # The address the phone page is on (no packet is sent: UDP connect only picks the route).
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            u.connect(("10.255.255.255", 1))
+            return u.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def push_text(events, titles):
+    """(title, body, tags, priority, chat id or '') for a list of (status, label, id) that just changed."""
+    needs = [e for e in events if e[0] == "needs"]
+    done = [e for e in events if e[0] == "done"]
+    first = (needs or done)[0]
+    if len(events) == 1:
+        name = first[1] if titles and first[1] else "A chat"
+        if needs:
+            return name + " needs you", "Tap to answer.", "raising_hand", "high", first[2]
+        return name + " is done", "Tap to read it.", "white_check_mark", "default", first[2]
+    parts = []
+    if needs:
+        parts.append(f"{len(needs)} need{'' if len(needs) > 1 else 's'} you")
+    if done:
+        parts.append(f"{len(done)} done")
+    body = ", ".join(e[1] for e in events if e[1])[:300] if titles else "Tap to see them."
+    return "Claude Deck: " + ", ".join(parts), body, "raising_hand" if needs else "white_check_mark", "high" if needs else "default", ""
+
+
+def send_push(cfg, title, body, tags, prio, click):
+    # JSON publish (to the server root), so chat names with emoji or accents arrive intact.
+    msg = {"topic": cfg["topic"], "title": title, "message": body, "tags": [tags],
+           "priority": 4 if prio == "high" else 3}
+    if click:
+        msg["click"] = click
+    req = urllib.request.Request(cfg["server"], data=json.dumps(msg).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return r.status
+
+
+def notify_loop():
+    seen = None  # id -> status; None until the first look, so chats already done at start don't ping
+    while True:
+        time.sleep(3)
+        try:
+            cfg = notify_settings()
+            now = {str(c["id"]): (str(c.get("status") or ""), str(c.get("label") or "")) for c in agents()}
+            if seen is not None and cfg:
+                events = [(st, lab, cid) for cid, (st, lab) in now.items()
+                          if st in ("needs", "done") and seen.get(cid) != st]
+                if events:
+                    title, body, tags, prio, cid = push_text(events, cfg["titles"])
+                    ip = lan_ip()
+                    click = f"http://{ip}:{args.port}/" + (f"#/chat/{cid}" if cid else "") if ip else ""
+                    send_push(cfg, title, body, tags, prio, click)
+            seen = {k: v[0] for k, v in now.items()}
+        except Exception as e:  # a failed push must not stop the page
+            write_note(f"push failed: {e}")
+
+
+def write_note(msg):
+    try:
+        with open(os.path.join(DECK, "ClaudeDeck.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%S") + " phone " + msg + "\n")
+    except OSError:
+        pass
+
+
 def watch_parent():
     # Stop with the deck that started this. (os.kill(pid, 0) would end it on Windows.)
     k = ctypes.windll.kernel32
@@ -421,6 +521,7 @@ def main():
         write_json(STATE, {"error": f"port {args.port} is busy ({e.strerror})", "pid": os.getpid()})
         sys.exit(1)
     new_pin()
+    threading.Thread(target=notify_loop, daemon=True).start()
     srv.serve_forever()
 
 

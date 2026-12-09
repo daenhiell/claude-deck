@@ -163,7 +163,8 @@ public class DeckSpring : EasingFunctionBase {
   # Chats you added by hand (they have no deck card of their own): extra.json.
   $ExtraFile = Join-Path $Here 'extra.json'
   $script:Extras = @()
-  try { if (Test-Path $ExtraFile) { $script:Extras = @(Get-Content $ExtraFile -Raw | ConvertFrom-Json | Where-Object { $_.id }) } } catch {}
+  # Parens: PS 5.1 passes a JSON array down the pipe as one item, which merged every added chat into one tile.
+  try { if (Test-Path $ExtraFile) { $script:Extras = @((Get-Content $ExtraFile -Raw | ConvertFrom-Json) | Where-Object { $_.id }) } } catch {}
   function Save-Extras {
     try { [System.IO.File]::WriteAllText($ExtraFile, (ConvertTo-Json -InputObject @($script:Extras)), (New-Object System.Text.UTF8Encoding($false))) }
     catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) extras save failed: $_" }

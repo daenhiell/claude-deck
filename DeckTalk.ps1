@@ -49,7 +49,7 @@ public static class DeckMci {
 # ---- Settings ----------------------------------------------------------------
 
 function Get-DeckSettings {
-  $s = @{ sound = $true; voice = $false; voiceName = 'Microsoft Zira Desktop'; voiceRate = 0; soundNeeds = ''; soundDone = ''; bubble = $true; micModel = 'small'; deckSize = 1; docked = $false; dockX = -1; edge = ''; edgePos = -1; phone = $false; phonePort = 8790; phoneHost = '0.0.0.0' }
+  $s = @{ sound = $true; voice = $false; voiceName = 'Microsoft Zira Desktop'; voiceRate = 0; soundNeeds = ''; soundDone = ''; bubble = $true; micModel = 'small'; deckSize = 1; docked = $false; dockX = -1; edge = ''; edgePos = -1; phone = $false; phonePort = 8790; phoneHost = '0.0.0.0'; phoneNotify = $false; notifyTopic = ''; notifyTitles = $false; notifyServer = 'https://ntfy.sh' }
   if (Test-Path $SettingsFile) {
     try {
       $j = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
@@ -539,6 +539,7 @@ function Switch-Setting([string]$key) {
   $script:Settings[$key] = -not [bool]$script:Settings[$key]
   Save-DeckSettings
   if ($key -eq 'phone') { if ($script:Settings.phone) { Start-Phone } else { Stop-Phone } }
+  if ($key -eq 'phoneNotify' -and $script:Settings.phoneNotify -and -not $script:Settings.notifyTopic) { New-NotifyTopic }
   Build-General
 }
 
@@ -603,7 +604,83 @@ function Build-General {
 
   Add-Section $g 'PHONE'
   Add-SettingRow $g 'Phone page' 'Every chat on your phone over your Wi-Fi: see them, answer their questions, send them a message.' (New-Switch ([bool]$script:Settings.phone)) 'phone'
-  if ($script:Settings.phone) { Add-PhonePanel $g }
+  if ($script:Settings.phone) {
+    Add-SettingRow $g 'Phone notifications' 'A push on your phone when a chat finishes or needs you, even away from home. Uses the free ntfy app.' (New-Switch ([bool]$script:Settings.phoneNotify)) 'phoneNotify'
+    if ($script:Settings.phoneNotify) {
+      Add-SettingRow $g 'Chat names in pushes' 'Off: "A chat is done". On: "K191 is done". ntfy.sh is public, so anyone who knows your topic could read them.' (New-Switch ([bool]$script:Settings.notifyTitles)) 'notifyTitles'
+      Add-NotifyPanel $g
+    }
+    Add-PhonePanel $g
+  }
+}
+
+# ---- Phone notifications (phone.py sends them; user, 2026-12-09) ----
+function New-NotifyTopic {
+  # Long and random: on ntfy.sh the topic name is the only lock.
+  $script:Settings.notifyTopic = 'claude-deck-' + ([guid]::NewGuid().ToString('N')).Substring(0, 20)
+  Save-DeckSettings
+}
+
+function Send-TestPush {
+  try {
+    $u = ([string]$script:Settings.notifyServer).TrimEnd('/') + '/' + [string]$script:Settings.notifyTopic
+    [void](Invoke-RestMethod -Method Post -Uri $u -Body 'If you see this, pushes work. Tap a push to open the deck.' -Headers @{ Title = 'Claude Deck test'; Tags = 'tada' } -TimeoutSec 6)
+    return 'Sent. It should be on your phone now.'
+  } catch { return "Could not send: $($_.Exception.Message)" }
+}
+
+function Add-NotifyPanel($g) {
+  $topic = [string]$script:Settings.notifyTopic
+  $url = ([string]$script:Settings.notifyServer).TrimEnd('/') + '/' + $topic
+  $box = New-Object System.Windows.Controls.Border
+  $box.Background = Get-Brush '#121212'; $box.BorderBrush = Get-Brush $Line; $box.BorderThickness = 1
+  $box.Padding = '18,16'; $box.Margin = '0,14,0,0'
+  $sp = New-Object System.Windows.Controls.StackPanel
+  [void]$sp.Children.Add((New-Text 'SUBSCRIBE IN THE NTFY APP' 10 $Gray 'Bold'))
+  # A read-only box, so the topic can be selected and copied.
+  $tb = New-Object System.Windows.Controls.TextBox
+  $tb.Text = $topic; $tb.IsReadOnly = $true; $tb.FontFamily = $Mono; $tb.FontSize = 15
+  $tb.Foreground = Get-Brush $NameInk; $tb.Background = [System.Windows.Media.Brushes]::Transparent; $tb.BorderThickness = 0; $tb.Margin = '0,6,0,0'
+  [void]$sp.Children.Add($tb)
+  $qr = New-Object System.Windows.Controls.Image
+  $qr.Width = 150; $qr.Height = 150; $qr.HorizontalAlignment = 'Left'; $qr.Margin = '0,10,0,0'
+  [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($qr, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+  $png = Join-Path $DeckDir 'notify-qr.png'
+  if ($topic -match '^[A-Za-z0-9_-]{16,64}$' -and $url -match '^https://') {
+    try {
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $Python
+      $psi.Arguments = "-I -c `"import segno,sys; segno.make(sys.argv[1], error='m').save(sys.argv[2], scale=6, border=2, dark='#000000', light='#ffffff')`" `"$url`" `"$png`""
+      $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $p = [System.Diagnostics.Process]::Start($psi)
+      if ($p.WaitForExit(8000) -and $p.ExitCode -eq 0 -and (Test-Path $png)) {
+        $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+        $bmp.BeginInit(); $bmp.CacheOption = 'OnLoad'; $bmp.CreateOptions = 'IgnoreImageCache'; $bmp.UriSource = New-Object System.Uri $png; $bmp.EndInit(); $bmp.Freeze()
+        $qr.Source = $bmp; [void]$sp.Children.Add($qr)
+      }
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) notify qr failed: $_" }
+  }
+  foreach ($line in @(
+      '1. Install ntfy on your phone (Play Store or App Store, free).',
+      '2. Scan the code, or in ntfy tap + and type the topic above (server ntfy.sh).',
+      '3. Press send a test. Tapping a push opens the deck page (on your home Wi-Fi).',
+      'Keep the topic to yourself: it is the only lock. New topic makes the old one go quiet.')) {
+    $t = New-Text $line 11 $Gray
+    $t.TextWrapping = 'Wrap'; $t.Margin = '0,6,0,0'
+    [void]$sp.Children.Add($t)
+  }
+  $note = New-Text '' 11 $Orange
+  $note.TextWrapping = 'Wrap'; $note.Margin = '0,8,0,0'
+  $btns = New-Object System.Windows.Controls.StackPanel
+  $btns.Orientation = 'Horizontal'; $btns.Margin = '0,14,0,0'
+  $test = New-Button 'send a test' $true '' { param($s, $e) $e.Handled = $true; $s.Tag.Text = Send-TestPush }
+  $test.Tag = $note
+  [void]$btns.Children.Add($test)
+  [void]$btns.Children.Add((New-Button 'new topic' $false '' { param($s, $e) $e.Handled = $true; New-NotifyTopic; Build-General }))
+  [void]$sp.Children.Add($btns)
+  [void]$sp.Children.Add($note)
+  $box.Child = $sp
+  [void]$g.Children.Add($box)
 }
 
 function Add-PhonePanel($g) {
