@@ -1,4 +1,4 @@
-# Claude Deck, floating: a small always-on-top window that shows every Claude
+﻿# Claude Deck, floating: a small always-on-top window that shows every Claude
 # session the session-deck mod tracks, as a grid of square tiles copied from
 # agents-deck (user's reference, 2026-12-03): dark tiles, an orange pixel
 # critter with a hat, a mono name and "verb . NN% ctx" under it, a running
@@ -161,6 +161,48 @@ public class DeckSpring : EasingFunctionBase {
     return @($script:FocusCache.Values | Where-Object { $_.cli -and -not $_.archived } | ForEach-Object { [pscustomobject]@{ cli = [string]$_.cli; title = [string]$_.title; focused = [double]$_.focused; activity = [double]$_.activity } })
   }
 
+  # Is a chat busy, read from its own transcript (user, 2026-12-09: no working animation while the
+  # session-deck mod is down). The last message decides: Claude's reply that ended its turn = quiet;
+  # anything else (your prompt, a tool call, a tool result) = working. A file quiet for 10 min = not working.
+  $script:ChatFileOf = @{}
+  $script:LiveCache = @{}
+  function Get-ChatFile([string]$cli) {
+    $f = $script:ChatFileOf[$cli]
+    if ($f -and (Test-Path -LiteralPath $f)) { return $f }
+    foreach ($root in $ProjRoots) {
+      if (-not (Test-Path $root)) { continue }
+      $hit = Get-ChildItem $root -Depth 1 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($hit) { $script:ChatFileOf[$cli] = $hit.FullName; return $hit.FullName }
+    }
+    return $null
+  }
+  function Get-ChatLive([string]$cli) {
+    $f = Get-ChatFile $cli
+    if (-not $f) { return '' }
+    $fi = Get-Item -LiteralPath $f
+    $c = $script:LiveCache[$cli]
+    if ($c -and $c.mtime -eq $fi.LastWriteTimeUtc.Ticks) { $st = $c.state }
+    else {
+      $st = 'quiet'
+      try {
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+        try { [void]$fs.Seek([Math]::Max(0, $fs.Length - 262144), 'Begin'); $txt = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
+        $lines = $txt -split "`n"
+        for ($i = $lines.Count - 1; $i -ge 1; $i--) {
+          $ln = $lines[$i]
+          if ($ln -match '"isMeta":true' -or $ln -match '"isSidechain":true') { continue }
+          if ($ln -match '^\{"parentUuid".*?"type":"assistant"') { $m = [regex]::Match($ln, '"stop_reason":"(\w+)"'); $st = $(if ($m.Success -and $m.Groups[1].Value -ne 'end_turn') { 'working' } else { 'quiet' }); break }
+          if ($ln -match '^\{"parentUuid".*?"type":"user"') { $st = $(if ($ln -match 'Request interrupted by user') { 'quiet' } else { 'working' }); break }
+        }
+      } catch {}
+      $script:LiveCache[$cli] = @{ mtime = $fi.LastWriteTimeUtc.Ticks; state = $st }
+    }
+    if ($st -eq 'working' -and ((Get-Date).ToUniversalTime() - $fi.LastWriteTimeUtc).TotalMinutes -gt 10) { $st = 'quiet' }
+    return $st
+  }
+  $script:WasWorking = @{}
+  $script:QuietDone = @{}
+
   # Chats you added by hand (they have no deck card of their own): extra.json.
   $ExtraFile = Join-Path $Here 'extra.json'
   $script:Extras = @()
@@ -177,6 +219,59 @@ public class DeckSpring : EasingFunctionBase {
   }
 
   # Every live card from every store file, most urgent first.
+  # Antigravity chats join by themselves too, like the Claude ones (user, 2026-12-09: "same system"):
+  # a conversation whose transcript changed in the last 10 minutes gets a card, even when the hook
+  # did not run. A card the hook wrote later than the transcript is left alone (it knows more).
+  $AgyBrain = Join-Path $env:USERPROFILE '.gemini\antigravity\brain'
+  $script:AgySeen = @{}
+  function Sync-AgyCards([string]$cardDir) {
+    if (-not (Test-Path $AgyBrain)) { return }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    foreach ($d in @(Get-ChildItem $AgyBrain -Directory -ErrorAction SilentlyContinue)) {
+      if ($d.Name -notmatch '^[0-9a-fA-F-]{36}$') { continue }
+      $fi = Get-Item -LiteralPath (Join-Path $d.FullName '.system_generated\logs\transcript.jsonl') -ErrorAction SilentlyContinue
+      if (-not $fi) { continue }
+      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
+      if (($now - $mt) -gt $SleepMs -or $script:AgySeen[$d.Name] -eq $mt) { continue }
+      $script:AgySeen[$d.Name] = $mt
+      try {
+        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
+        $card = Join-Path $cardDir "$($d.Name).json"
+        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
+        if ($old -and [double]$old.updatedAt -ge $mt) { continue }
+        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+          $sr = New-Object IO.StreamReader($fs)
+          $headTxt = $(if ($old -and $old.label) { '' } else { $buf = New-Object char[] 65536; $n = $sr.Read($buf, 0, 65536); New-Object string ($buf, 0, $n) })
+          [void]$fs.Seek([Math]::Max(0, $fs.Length - 131072), 'Begin'); $sr.DiscardBufferedData(); $tailTxt = $sr.ReadToEnd()
+        } finally { $fs.Close() }
+        $label = $(if ($old -and $old.label) { [string]$old.label } else { '' })
+        if (-not $label) {
+          foreach ($ln in ($headTxt -split "`n")) {
+            if ($ln -notmatch '"source"\s*:\s*"USER_EXPLICIT"') { continue }
+            try { $label = ([string]($ln | ConvertFrom-Json).content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } catch {}
+            if ($label) { break }
+          }
+        }
+        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
+        # Working until the model gives a final answer: its last step done, with no tool call.
+        $st = 'working'; $model = $(if ($old) { [string]$old.model } else { '' })
+        $lines = @($tailTxt -split "`n" | Where-Object { $_.Trim().StartsWith('{') })
+        if ($lines.Count) {
+          try {
+            $last = $lines[-1] | ConvertFrom-Json
+            if ($last.model) { $model = [string]$last.model }
+            if ($last.source -eq 'MODEL' -and $last.status -eq 'DONE' -and -not $last.tool_calls) { $st = 'done' }
+          } catch {}
+        }
+        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
+        $c = [ordered]@{ id = $d.Name; kind = 'agy'; label = $(if ($label) { $label } else { 'Antigravity chat' }); labelFrom = 'transcript'
+          status = $st; activity = $st; model = $model; cwd = ''; startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
+        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) agy sync $($d.Name): $_" }
+    }
+  }
+
   # Codex chats join the same way (user, 2026-12-09: "Codex din"): its rollout files under
   # ~\.codex\sessions\<date>\, names from session_index.jsonl. Working = a task started and not
   # finished yet. Its own review threads ("Guardian review") are left out.
@@ -257,6 +352,8 @@ public class DeckSpring : EasingFunctionBase {
     }
     # Antigravity conversations (user, 2026-12-07): ag_hook.py keeps one card each in agy\.
     $agyDir = Join-Path $Here 'agy'
+    Sync-AgyCards $agyDir
+    Sync-CodexCards $agyDir   # Codex cards live next to the Antigravity ones
     if (Test-Path $agyDir) {
       foreach ($file in Get-ChildItem $agyDir -Filter '*.json' -ErrorAction SilentlyContinue) {
         try { $a = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
@@ -265,59 +362,6 @@ public class DeckSpring : EasingFunctionBase {
         $since = [double]$a.since
         if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
         $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
-  # Antigravity chats join by themselves too, like the Claude ones (user, 2026-12-09: "same system"):
-  # a conversation whose transcript changed in the last 10 minutes gets a card, even when the hook
-  # did not run. A card the hook wrote later than the transcript is left alone (it knows more).
-  $AgyBrain = Join-Path $env:USERPROFILE '.gemini\antigravity\brain'
-  $script:AgySeen = @{}
-  function Sync-AgyCards([string]$cardDir) {
-    if (-not (Test-Path $AgyBrain)) { return }
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    foreach ($d in @(Get-ChildItem $AgyBrain -Directory -ErrorAction SilentlyContinue)) {
-      if ($d.Name -notmatch '^[0-9a-fA-F-]{36}$') { continue }
-      $fi = Get-Item -LiteralPath (Join-Path $d.FullName '.system_generated\logs\transcript.jsonl') -ErrorAction SilentlyContinue
-      if (-not $fi) { continue }
-      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-      if (($now - $mt) -gt $SleepMs -or $script:AgySeen[$d.Name] -eq $mt) { continue }
-      $script:AgySeen[$d.Name] = $mt
-      try {
-        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
-        $card = Join-Path $cardDir "$($d.Name).json"
-        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
-        if ($old -and [double]$old.updatedAt -ge $mt) { continue }
-        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
-        try {
-          $sr = New-Object IO.StreamReader($fs)
-          $headTxt = $(if ($old -and $old.label) { '' } else { $buf = New-Object char[] 65536; $n = $sr.Read($buf, 0, 65536); New-Object string ($buf, 0, $n) })
-          [void]$fs.Seek([Math]::Max(0, $fs.Length - 131072), 'Begin'); $sr.DiscardBufferedData(); $tailTxt = $sr.ReadToEnd()
-        } finally { $fs.Close() }
-        $label = $(if ($old -and $old.label) { [string]$old.label } else { '' })
-        if (-not $label) {
-          foreach ($ln in ($headTxt -split "`n")) {
-            if ($ln -notmatch '"source"\s*:\s*"USER_EXPLICIT"') { continue }
-            try { $label = ([string]($ln | ConvertFrom-Json).content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } catch {}
-            if ($label) { break }
-          }
-        }
-        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
-        # Working until the model gives a final answer: its last step done, with no tool call.
-        $st = 'working'; $model = $(if ($old) { [string]$old.model } else { '' })
-        $lines = @($tailTxt -split "`n" | Where-Object { $_.Trim().StartsWith('{') })
-        if ($lines.Count) {
-          try {
-            $last = $lines[-1] | ConvertFrom-Json
-            if ($last.model) { $model = [string]$last.model }
-            if ($last.source -eq 'MODEL' -and $last.status -eq 'DONE' -and -not $last.tool_calls) { $st = 'done' }
-          } catch {}
-        }
-        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
-        $c = [ordered]@{ id = $d.Name; kind = 'agy'; label = $(if ($label) { $label } else { 'Antigravity chat' }); labelFrom = 'transcript'
-          status = $st; activity = $st; model = $model; cwd = ''; startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
-        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
-      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) agy sync $($d.Name): $_" }
-    }
-  }
-
         $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
         $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
         $a | Add-Member -NotePropertyName _key -NotePropertyValue '' -Force
@@ -352,8 +396,6 @@ public class DeckSpring : EasingFunctionBase {
       if ($script:Hidden.ContainsKey($cid) -and [double]$script:Hidden[$cid] -ge $fresh) { continue }
       $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cid; label = [string]$c.title }; Save-Extras
     }
-    Sync-AgyCards $agyDir
-    Sync-CodexCards $agyDir   # Codex cards live next to the Antigravity ones
     if ($script:Extras.Count) {
       $chats = Get-AppChats
       $have = @($list | ForEach-Object { [string]$_.id })
@@ -362,7 +404,12 @@ public class DeckSpring : EasingFunctionBase {
         $ch = @($chats | Where-Object { $_.cli -eq [string]$x.id })[0]
         $used = $(if ($ch) { [double]$ch.focused } else { 0 }); if ($used -le 0) { $used = $now }
         $lab = $(if ($ch -and $ch.title) { $ch.title } else { [string]$x.label })
-        $list += [pscustomobject]@{ id = [string]$x.id; label = $lab; status = 'idle'; activity = 'added'; contextPct = 0; hue = $null; startedAt = $used; since = $used; updatedAt = $now; ask = $null; model = ''; costUsd = 0; _extra = $true; _since = $used; _sleeping = (($now - $used) -ge $SleepMs) }
+        # Working / done from the chat's transcript; done stays green until you open the chat.
+        $xid = [string]$x.id; $st = 'idle'; $act = 'added'
+        if ((Get-ChatLive $xid) -eq 'working') { $st = 'working'; $act = 'working'; $script:WasWorking[$xid] = $true; $script:QuietDone.Remove($xid) }
+        elseif ($script:WasWorking.ContainsKey($xid)) { $script:WasWorking.Remove($xid); $script:QuietDone[$xid] = $now }
+        if ($st -ne 'working' -and $script:QuietDone.ContainsKey($xid)) { $st = 'done'; $act = 'done'; $used = [double]$script:QuietDone[$xid] }
+        $list += [pscustomobject]@{ id = [string]$x.id; label = $lab; status = $st; activity = $act; contextPct = 0; hue = $null; startedAt = $used; since = $used; updatedAt = $now; ask = $null; model = ''; costUsd = 0; _extra = $true; _since = $used; _sleeping = ($st -eq 'idle' -and ($now - $used) -ge $SleepMs) }
       }
     }
     $doneNow = @($list | Where-Object { [string]$_.status -eq 'done' })
@@ -407,6 +454,7 @@ public class DeckSpring : EasingFunctionBase {
 
   # Write "checked" into a done card, the way the pane's button does.
   function Set-Checked($a) {
+    if ($a._extra) { $script:QuietDone.Remove([string]$a.id); return }
     try {
       $json = Get-Content $a._file -Raw -Encoding UTF8 | ConvertFrom-Json
       # An Antigravity card is its own file; a Claude card is one key of the mod's store.
@@ -501,6 +549,12 @@ public class DeckSpring : EasingFunctionBase {
     }
   }
   $script:CharOf = @{}
+  # Antigravity chats get the Antigravity critter (user, 2026-12-09: its logo with Claude-style eyes),
+  # drawn by make_agy_critters.py into the same sheet; Claude chats never get these rows.
+  $AgyLooks = @(foreach ($p in 'agy run', 'agy think', 'agy celebrate', 'agy wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
+  $AgyIdle = [array]::IndexOf(@($Sheet.poses), 'agy idle')
+  $CxLooks = @(foreach ($p in 'cx run', 'cx think', 'cx celebrate', 'cx wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
+  $CxIdle = [array]::IndexOf(@($Sheet.poses), 'cx idle')
 
   function Get-Frame([int]$row, [bool]$dark, [int]$k) {
     $key = "$row|$dark|$k"
@@ -535,6 +589,14 @@ public class DeckSpring : EasingFunctionBase {
   # The sheet row a chat's critter plays: its own look, or the sleeping one. Shared with the phone view.
   function Get-CharRow($a) {
     $id = [string]$a.id
+    if ([string]$a.kind -eq 'codex' -and $CxLooks.Count) {
+      if ($a._sleeping -and $CxIdle -ge 0) { return $CxIdle }
+      return [int]$CxLooks[(Get-Hash $id) % $CxLooks.Count]
+    }
+    if ([string]$a.kind -eq 'agy' -and $AgyLooks.Count) {
+      if ($a._sleeping -and $AgyIdle -ge 0) { return $AgyIdle }
+      return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
+    }
     $i = $(if ($script:CharOf.ContainsKey($id)) { $script:CharOf[$id] } else { (Get-Hash $id) % $Looks.Count })
     if ($a._sleeping) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle'); if ($zz -ge 0) { return $zz } }
     return [int]$Looks[$i]
@@ -554,12 +616,6 @@ public class DeckSpring : EasingFunctionBase {
     return $img
   }
 
-  # Antigravity chats get the Antigravity critter (user, 2026-12-09: its logo with Claude-style eyes),
-  # drawn by make_agy_critters.py into the same sheet; Claude chats never get these rows.
-  $AgyLooks = @(foreach ($p in 'agy run', 'agy think', 'agy celebrate', 'agy wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
-  $AgyIdle = [array]::IndexOf(@($Sheet.poses), 'agy idle')
-  $CxLooks = @(foreach ($p in 'cx run', 'cx think', 'cx celebrate', 'cx wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
-  $CxIdle = [array]::IndexOf(@($Sheet.poses), 'cx idle')
   # Jump to a chat in the Claude app (user, 2026-12-03: "when clicked it goes
   # straight here to claude"). The app's own session files map the chat's CLI
   # id (the card's id) to its app id; claude://claude.ai/epitaxy/<app id>
@@ -593,14 +649,6 @@ public class DeckSpring : EasingFunctionBase {
     if ($main) { $exe = $main.ExecutablePath }
     if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
     if (-not $exe) { return $false }
-    if ([string]$a.kind -eq 'codex' -and $CxLooks.Count) {
-      if ($a._sleeping -and $CxIdle -ge 0) { return $CxIdle }
-      return [int]$CxLooks[(Get-Hash $id) % $CxLooks.Count]
-    }
-    if ([string]$a.kind -eq 'agy' -and $AgyLooks.Count) {
-      if ($a._sleeping -and $AgyIdle -ge 0) { return $AgyIdle }
-      return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
-    }
     $args2 = "--headless `"$exe`" --user-data-dir=`"$prof`""
     if ($url) { $args2 += " $url" }
     Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList $args2 -WindowStyle Hidden
@@ -741,10 +789,16 @@ public class DeckSpring : EasingFunctionBase {
                One button look, with a hover (user, 2026-12-07: "maganda, malinis"). -->
           <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
             <Border x:Name="HomeLink" Style="{StaticResource BtnMain}" ToolTip="Home, every agent, and answering the chats that need you">
-              <TextBlock Text="Open deck" Foreground="#111111" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="HomeIcon" Text="&#xE80F;" FontFamily="Segoe MDL2 Assets" Foreground="#111111" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <TextBlock x:Name="HomeText" Text="Open deck" Foreground="#111111" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
             <Border x:Name="MicLink" Style="{StaticResource Btn}" Margin="6,0,0,0" ToolTip="Talk to a chat: click, speak, click again">
-              <TextBlock x:Name="MicText" Text="Mic" Foreground="#EEEEEE" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="MicIcon" Text="&#xE720;" FontFamily="Segoe MDL2 Assets" Foreground="#EEEEEE" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed"/>
+                <TextBlock x:Name="MicText" Text="Mic" Foreground="#EEEEEE" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
@@ -755,7 +809,7 @@ public class DeckSpring : EasingFunctionBase {
           </StackPanel>
         </DockPanel>
         <ScrollViewer x:Name="TileScroll" VerticalScrollBarVisibility="Auto" MaxHeight="700">
-          <UniformGrid x:Name="Tiles" Columns="4" HorizontalAlignment="Right"/>
+          <StackPanel x:Name="Tiles" HorizontalAlignment="Center"/>
         </ScrollViewer>
       </DockPanel>
     </Grid>
@@ -867,8 +921,8 @@ public class DeckSpring : EasingFunctionBase {
 
     $tile = New-Object System.Windows.Controls.Grid
     $tile.Width = $TW; $tile.Height = $TH
-    # 4 px gaps (user, 2026-12-07: "magkadikit unti"); touching at XS ("dapat magkadikit sila").
-    $tile.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '0' } else { '2' })
+    # 4 px gaps (user, 2026-12-07: "magkadikit unti"); a little space at XS too (user, 2026-12-09: "masyadong madikit").
+    $tile.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '3' } else { '2' })
 
     # Fill and the plain border.
     $bg = New-Object System.Windows.Controls.Border
@@ -905,18 +959,17 @@ public class DeckSpring : EasingFunctionBase {
         $run.Stroke = Get-Brush $NameInk
         $run.Opacity = $part[1]
         $run.StrokeDashCap = 'Round'
-        $run.StrokeDashArray = [System.Windows.Media.DoubleCollection]::Parse("$len $($half - $len) $len $($half - $len)")
-        if ($len -eq 7) {
+        $run.StrokeDashArray = [System.Windows.Media.DoubleCollection]::Parse("$len $($loop - $len)")
+        if ($len -eq 4) {
           $hg = New-Object System.Windows.Media.Effects.DropShadowEffect
           $hg.Color = [System.Windows.Media.Colors]::White; $hg.ShadowDepth = 0; $hg.BlurRadius = 10
           $run.Effect = $hg
         }
-        # Line up every part's leading end with the head's.
-        $from = $base + $len - 7
+        # Every part's leading end sits on the head's.
+        $from = -($base - $len)
         $anim = New-Object System.Windows.Media.Animation.DoubleAnimation
         $anim.From = $from
-        $anim.To = $from - $half
-        $anim.EasingFunction = $ease
+        $anim.To = $from - $loop
         $anim.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($period))
         $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
         $run.BeginAnimation([System.Windows.Shapes.Shape]::StrokeDashOffsetProperty, $anim)
@@ -986,7 +1039,7 @@ public class DeckSpring : EasingFunctionBase {
         $f = Get-ChildItem $root -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($f) { break }
       }
-      if (-not $f) { return '' }
+      $f = Get-Item -LiteralPath $fp
       $c = $script:SaidCache[$cli]
       if ($c -and $c.mtime -eq $f.LastWriteTimeUtc.Ticks) { return $c.text }
       $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
@@ -1028,7 +1081,7 @@ public class DeckSpring : EasingFunctionBase {
   function New-EmptyTile {
     $b = New-Object System.Windows.Controls.Border
     $b.Width = $TW; $b.Height = $TH
-    $b.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '0' } else { '2' })
+    $b.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '3' } else { '2' })
     $b.Background = Get-Brush '#0F0F0F'
     $b.BorderBrush = Get-Brush '#1C1C1C'
     $b.BorderThickness = '1'
@@ -1088,10 +1141,20 @@ public class DeckSpring : EasingFunctionBase {
     $badge.Visibility = $(if ($needN -gt 0) { 'Visible' } else { 'Collapsed' })
     Set-Characters $list
     Write-PhoneView $list
+    # Balanced rows of up to 4 (user, 2026-12-09: "pantay-pantay", no empty slots): 5 chats are
+    # 3 + 2, 7 are 4 + 3. Every row starts at the same left edge, so the tiles line up in columns
+    # (user, 2026-12-09: a short last row must not sit in the middle).
     $tiles.Children.Clear()
-    foreach ($a in $list) { [void]$tiles.Children.Add((New-Tile $a)) }
-    # No blank tiles (user, 2026-12-03): the grid is only as wide as it needs, up to 4.
-    $tiles.Columns = [Math]::Max(1, [Math]::Min(4, $list.Count))
+    $cols = [Math]::Max(1, [Math]::Ceiling($list.Count / [Math]::Max(1, [Math]::Ceiling($list.Count / 4))))
+    $rowPanel = $null
+    for ($i = 0; $i -lt $list.Count; $i++) {
+      if ($i % $cols -eq 0) {
+        $rowPanel = New-Object System.Windows.Controls.StackPanel
+        $rowPanel.Orientation = 'Horizontal'; $rowPanel.HorizontalAlignment = 'Left'
+        [void]$tiles.Children.Add($rowPanel)
+      }
+      [void]$rowPanel.Children.Add((New-Tile $list[$i]))
+    }
     if ($hw) { Update-Home $list }
     if ($script:Docked) { Update-Dock $list }
     if ($script:EdgeSide) { Update-Edge $list }
@@ -1134,12 +1197,15 @@ public class DeckSpring : EasingFunctionBase {
   $avatar = $window.FindName('Avatar')
   $avatarArt = $window.FindName('AvatarArt')
   [System.Windows.Media.RenderOptions]::SetEdgeMode($avatarArt, [System.Windows.Media.EdgeMode]::Aliased)
-  # 2026-12-03 (user): the bubble shows the Claude Deck logo (logo.png), not the drawn critter.
+  # The logo is the "hungry" critter the user picked (2026-12-09), animated on screen from the
+  # sheet; logo.ico (the taskbar) is its first frame and stays still.
+  $script:LogoRow = [array]::IndexOf(@($Sheet.poses), 'hungry'); if ($script:LogoRow -lt 0) { $script:LogoRow = 0 }
+  $script:BubbleImg = $null
   try {
-    $bubbleBmp = New-Object System.Windows.Media.Imaging.BitmapImage
-    $bubbleBmp.BeginInit(); $bubbleBmp.CacheOption = 'OnLoad'; $bubbleBmp.UriSource = New-Object System.Uri (Join-Path $Here 'logo.png'); $bubbleBmp.EndInit()
     $bubbleImg = New-Object System.Windows.Controls.Image
-    $bubbleImg.Source = $bubbleBmp; $bubbleImg.Width = 32; $bubbleImg.Height = 32
+    $bubbleImg.Source = Get-Frame $script:LogoRow $false 0; $bubbleImg.Width = 42; $bubbleImg.Height = 42; $bubbleImg.Stretch = 'Uniform'
+    $bubbleImg.Tag = @{ shown = 0 }
+    $script:BubbleImg = $bubbleImg
     [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bubbleImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
     [System.Windows.Controls.Canvas]::SetLeft($bubbleImg, 4); [System.Windows.Controls.Canvas]::SetTop($bubbleImg, 4)
     [void]$avatarArt.Children.Clear()
@@ -1176,12 +1242,39 @@ public class DeckSpring : EasingFunctionBase {
   $script:EaseOut.EasingMode = 'EaseOut'; $script:EaseOut.Freeze()
   $script:EaseIn = New-Object System.Windows.Media.Animation.CubicEase
   $script:EaseIn.EasingMode = 'EaseIn'; $script:EaseIn.Freeze()
+  $box.ClipToBounds = $false
+  $script:BoxClip = New-Object System.Windows.Media.RectangleGeometry (New-Object System.Windows.Rect 0, 0, 44, 44)
+  $box.Clip = $script:BoxClip
   function Start-BoxSpring([double]$w, [double]$h, [int]$delayMs) {
     $closing = $w -le 44
-    $ms = $(if ($closing) { 260 } else { 420 })
+    $ms = $(if ($closing) { 300 } else { 460 })
     $ease = $(if ($closing) { $script:EaseIn } else { $script:EaseOut })
-    Start-Move $box ([System.Windows.FrameworkElement]::WidthProperty) $w $delayMs $ms $ease
-    Start-Move $box ([System.Windows.FrameworkElement]::HeightProperty) $h $delayMs $ms $ease
+    # Where the clip is now, kept on the box's right edge when the box changes width.
+    $cur = $script:BoxClip.Rect
+    $oldW = $box.Width
+    if (-not $closing) {
+      $box.Width = $w; $box.Height = $h
+      if ($oldW -gt 0) { $cur = New-Object System.Windows.Rect ($cur.X + $w - $oldW), $cur.Y, $cur.Width, $cur.Height }
+    }
+    $bw = $box.Width
+    $to = $(if ($closing) { New-Object System.Windows.Rect ($bw - 44), 0, 44, 44 } else { New-Object System.Windows.Rect 0, 0, $w, $h })
+    $an = New-Object System.Windows.Media.Animation.RectAnimation
+    $an.From = $cur; $an.To = $to
+    $an.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms))
+    $an.BeginTime = [TimeSpan]::FromMilliseconds($delayMs)
+    $an.EasingFunction = $ease
+    [System.Windows.Media.Animation.Timeline]::SetDesiredFrameRate($an, 60)
+    $script:BoxClip.BeginAnimation([System.Windows.Media.RectangleGeometry]::RectProperty, $an)
+  }
+
+  # At XS the header shows only icons, so it is no wider than the tiles.
+  function Set-HeaderCompact([bool]$on) {
+    $v = $(if ($on) { 'Collapsed' } else { 'Visible' }); $iv = $(if ($on) { 'Visible' } else { 'Collapsed' })
+    foreach ($n in 'HomeText', 'MicText', 'Counts') { $window.FindName($n).Visibility = $v }
+    foreach ($n in 'HomeIcon', 'MicIcon') { $window.FindName($n).Visibility = $iv }
+    foreach ($n in 'HomeLink', 'MicLink') { $window.FindName($n).Padding = $(if ($on) { '7,0' } else { '11,0' }) }
+    $window.FindName('CloseBox').Margin = $(if ($on) { '4,0,0,0' } else { '10,0,0,0' })
+    $window.FindName('MicLink').Margin = $(if ($on) { '4,0,0,0' } else { '6,0,0,0' })
   }
 
   # Deck size (user, 2026-12-03: "make me able to customize its size"):
@@ -1192,6 +1285,7 @@ public class DeckSpring : EasingFunctionBase {
   function Set-DeckScale([double]$k) {
     if ($k -lt 0.5 -or $k -gt 2) { $k = 1 }
     $script:TileScale.ScaleX = $k; $script:TileScale.ScaleY = $k
+    Set-HeaderCompact ($k -lt 0.7)
     $tileScroll.MaxHeight = 700 * $k
     if ($tiles.Children.Count -eq 0) { return }
     $script:Shown = ''; Update-Deck
@@ -1358,9 +1452,12 @@ public class DeckSpring : EasingFunctionBase {
         $img = $script:Sprites[$n]
         if (-not $img.IsLoaded -and ($now - $img.Tag.born) -gt 3000) { $script:Sprites.RemoveAt($n) }
       }
-      if (-not $script:Open -and -not $script:Docked -and -not $script:EdgeSide -and -not $homeWin.IsVisible) { return }
       $k = 0
       for ($i = $SheetTicks.Count - 1; $i -ge 0; $i--) { if ($SheetTicks[$i] -le $script:Tick) { $k = $i; break } }
+      # The logo bubble plays whenever it is on screen.
+      $bi = $script:BubbleImg
+      if ($bi -and $bi.IsVisible -and $bi.Tag.shown -ne $k) { $bi.Source = Get-Frame $script:LogoRow $false $k; $bi.Tag.shown = $k }
+      if (-not $script:Open -and -not $script:Docked -and -not $script:EdgeSide -and -not $homeWin.IsVisible) { return }
       foreach ($img in $script:Sprites) {
         $t = $img.Tag
         if ($t.shown -ne $k) { $img.Source = Get-Frame $t.row $t.dark $k; $t.shown = $k }
