@@ -732,15 +732,16 @@ public class DeckSpring : EasingFunctionBase {
     $bg.Background = $(if ($needs) { $orangeBrush } elseif ($done) { $greenBrush } else { Get-Brush $TileBg })
     [void]$tile.Children.Add($bg)
 
-    # Done: one green pulse the first time the deck shows it, then a calm green tile (user, 2026-12-09: "smooth").
-    if ($done -and ((-not $script:DoneSince.ContainsKey([string]$a.id)) -or
-        ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$script:DoneSince[[string]$a.id]) -lt 2500)) {
+    # Done = green alert: the tile breathes a green glow until you open the chat
+    # (user, 2026-12-07; brought back 2026-12-09, eased so it stays smooth).
+    if ($done) {
       $glow = New-Object System.Windows.Media.Effects.DropShadowEffect
-      $glow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString('#4ADE80'); $glow.ShadowDepth = 0; $glow.BlurRadius = 0; $glow.Opacity = 0.95
+      $glow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString('#4ADE80'); $glow.ShadowDepth = 0; $glow.BlurRadius = 4; $glow.Opacity = 0.9
       $bg.Effect = $glow
       $pulse = New-Object System.Windows.Media.Animation.DoubleAnimation
-      $pulse.From = 0; $pulse.To = 20; $pulse.AutoReverse = $true
-      $pulse.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(500))
+      $pulse.From = 4; $pulse.To = 18; $pulse.AutoReverse = $true
+      $pulse.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(900))
+      $pulse.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
       $pe = New-Object System.Windows.Media.Animation.SineEase; $pe.EasingMode = 'EaseInOut'; $pulse.EasingFunction = $pe
       $glow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $pulse)
     }

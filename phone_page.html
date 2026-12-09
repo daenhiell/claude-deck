@@ -202,10 +202,11 @@ body.deckmode #bar{display:none}
 #pop.left #popGrid{justify-content:start}
 .dt{position:relative;width:116px;height:112px;margin:2px;background:#181818;border:2px solid #262626;padding:0;text-align:left;color:#EEEEEE}
 .dt.needs{background:#FF5A0A;border-color:#FF5A0A}
-.dt.done{background:#22C55E;border-color:#22C55E}
+.dt.done{background:#22C55E;border-color:#22C55E;animation:dglow .9s ease-in-out infinite alternate}
+@keyframes dglow{from{box-shadow:0 0 4px rgba(74,222,128,.9)}to{box-shadow:0 0 18px rgba(74,222,128,.9)}}
 .dt.chg{animation:dfrom .16s ease-out}
-.dt.fresh{animation:dpulse 1.2s ease-out}
-.dt.chg.fresh{animation:dfrom .16s ease-out,dpulse 1.2s ease-out}
+.dt.done.fresh{animation:dpulse 1.2s ease-out,dglow .9s ease-in-out 1.2s infinite alternate}
+.dt.done.chg.fresh{animation:dfrom .16s ease-out,dpulse 1.2s ease-out,dglow .9s ease-in-out 1.2s infinite alternate}
 .dt.new{animation:din .22s cubic-bezier(.32,.72,0,1)}
 @keyframes dfrom{from{background:var(--from);border-color:var(--from)}}
 @keyframes dpulse{0%{box-shadow:0 0 0 rgba(74,222,128,0)}25%{box-shadow:0 0 20px rgba(74,222,128,.95)}100%{box-shadow:0 0 0 rgba(74,222,128,0)}}
@@ -849,6 +850,7 @@ function drawFloat() {
     const x = 6 + (i % cols) * 120 + 2, y = 30 + Math.floor(i / cols) * 116 + 2, loud = c.status === "needs" || c.status === "done";
     const fill = c.status === "needs" ? "#FF5A0A" : c.status === "done" ? "#22C55E" : "#181818";
     g.save();
+    if (c.status === "done") { g.shadowColor = "rgba(74,222,128,.9)"; g.shadowBlur = 4 + 14 * (0.5 + 0.5 * Math.sin(now / 900 * Math.PI)); }
     g.fillStyle = fill; g.fillRect(x, y, TW, TH); g.restore();
     if (!loud) { g.strokeStyle = "#262626"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); }
     if (c.status === "working") {
