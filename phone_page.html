@@ -366,7 +366,8 @@ $("navFull").onclick = () => {
 
 // ---- Chat list (home and drawer) ----
 const chatOf = id => chats.find(c => c.id === id);
-function who(c) { return c && c.kind === "agy" ? "Antigravity" : "Claude"; }
+const KIND = { agy: "Antigravity", codex: "Codex" };
+function who(c) { return (c && KIND[c.kind]) || "Claude"; }
 function verb(c) { const a = String((c && c.activity) || "").trim(); return a && a !== "added" ? a.charAt(0).toUpperCase() + a.slice(1) : "Working"; }
 function lineFor(c) {
   if (c.status === "needs") return c.ask && c.ask.kind === "question" ? "Has a question for you" : "Needs your OK in the app";
@@ -379,7 +380,7 @@ function chatRow(c) {
   const b = el("button", "row" + (route.view === "chat" && route.id === c.id ? " on" : ""));
   const tx = el("div", "tx"); tx.append(el("div", "n", c.label || "chat"), el("div", "l", lineFor(c)));
   b.append(dotFor(c), tx);
-  if (c.kind === "agy") b.append(el("span", "tag", "Antigravity"));
+  if (KIND[c.kind]) b.append(el("span", "tag", KIND[c.kind]));
   b.onclick = () => go("#/chat/" + encodeURIComponent(c.id));
   return b;
 }
@@ -409,7 +410,7 @@ function drawHead() {
   const c = route.view === "chat" ? chatOf(route.id) : null;
   if (route.view === "chat") {
     $("ttlT").textContent = c ? (c.label || "chat") : "Chat";
-    $("ttlS").textContent = c ? (c.kind === "agy" ? "Antigravity · " : "") + lineFor(c) : "This chat is gone";
+    $("ttlS").textContent = c ? (KIND[c.kind] ? KIND[c.kind] + " · " : "") + lineFor(c) : "This chat is gone";
   } else { $("ttlT").textContent = "Claude Deck"; $("ttlS").textContent = ""; }
 }
 
@@ -437,7 +438,7 @@ async function loadChat(first) {
   chatKind = r.j.kind || "claude";
   $("composer").classList.toggle("hide", !r.j.canSend);
   $("viewOnly").classList.toggle("hide", !!r.j.canSend);
-  $("input").placeholder = "Reply to " + (chatKind === "agy" ? "Antigravity" : "Claude") + "...";
+  $("input").placeholder = "Reply to " + (KIND[chatKind] || "Claude") + "...";
   const ms = r.j.messages || [], last = ms[ms.length - 1];
   // A message you sent shows as "sent" until it turns up in the chat itself.
   if (pending[id]) {
@@ -795,7 +796,7 @@ $("popAll").onclick = () => { headsOpen(false); go("#/"); };
 // Mic: open the chat that needs you most and put the cursor in its box, so the keyboard's mic is one tap away.
 $("popMic").onclick = () => {
   const order = { needs: 0, done: 1, working: 2 };
-  const c = [...chats].filter(x => x.kind !== "agy").sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3))[0];
+  const c = [...chats].filter(x => !KIND[x.kind]).sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3))[0];
   if (!c) return;
   goChat(c.id); setTimeout(() => $("input").focus(), 350);
 };

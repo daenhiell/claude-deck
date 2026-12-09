@@ -219,6 +219,8 @@ def merged(msgs):
 
 def chat_messages(chat):
     cid = str(chat["id"])  # already checked against ID_RE, so no glob characters
+    if chat.get("kind") == "codex":
+        return None  # shortcut: Codex messages are not read yet; the tile only shows its status
     if chat.get("kind") == "agy":
         p = os.path.join(AGY_BRAIN, cid, ".system_generated", "logs", "transcript.jsonl")
         return merged(agy_messages(p)) if os.path.isfile(p) else None
@@ -324,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 msgs = None
             kind = chat.get("kind") or "claude"
-            return self.reply(200, {"id": cid, "kind": kind, "canSend": kind != "agy",
+            return self.reply(200, {"id": cid, "kind": kind, "canSend": kind not in ("agy", "codex"),
                                     "found": msgs is not None, "messages": msgs or []})
         return self.reply(404, {"error": "not found"})
 
@@ -418,8 +420,8 @@ class Handler(BaseHTTPRequestHandler):
         chat = next((c for c in agents() if str(c["id"]) == chat_id), None)
         if not chat:
             return self.reply(404, {"error": "That chat is gone."})
-        if chat.get("kind") == "agy":
-            return self.reply(409, {"error": "Antigravity chats are view only."})
+        if chat.get("kind") in ("agy", "codex"):
+            return self.reply(409, {"error": "Antigravity and Codex chats are view only."})
         os.makedirs(SAY, exist_ok=True)
         msg = {"n": uuid.uuid4().hex, "text": text.strip(), "at": int(time.time() * 1000), "from": "phone"}
         write_json(os.path.join(SAY, chat_id + ".json"), msg)

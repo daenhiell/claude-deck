@@ -222,7 +222,7 @@ function Set-MicButton {
 # One chip per live chat; the one that gets the message is white.
 function Update-TalkChats {
   # Antigravity chats can't take messages (no mod there), so they get no chip.
-  $list = @(Get-Agents | Where-Object { [string]$_.kind -ne 'agy' })
+  $list = @(Get-Agents | Where-Object { [string]$_.kind -notin 'agy', 'codex' })
   $talkChats.Children.Clear()
   if ($list.Count -eq 0) {
     $none = New-Object System.Windows.Controls.TextBlock

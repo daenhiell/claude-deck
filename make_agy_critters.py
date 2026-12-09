@@ -10,9 +10,18 @@ COLORS = [[None, None, None, None, None, None, [232, 174, 66], [238, 135, 46], [
 EYE = (247, 244, 236); INK = (12, 12, 12); DOT = (255, 77, 0); SPARK = (251, 188, 4)
 SLEEP_BODY = (232, 228, 218); SLEEP_INK = (150, 150, 150)
 LOOKS = ["agy run", "agy think", "agy celebrate", "agy wait", "agy idle"]
+# Codex (user, 2026-12-09): its cloud, lavender to deep blue, with the logo's ">" as the eye and "_" as the mouth.
+CX_SHAPE = ["....###.###....", "..###########..", ".#############.", "###############", ".#############.",
+            "###############", "###############", "###############", ".#############.", "###############",
+            ".#############.", "..###########..", "....###.###...."]
+CX_ROWS = [(185, 166, 245), (169, 139, 242), (143, 134, 240), (122, 140, 245), (110, 139, 245), (98, 128, 244), (86, 118, 242),
+           (79, 110, 240), (70, 96, 238), (60, 82, 236), (52, 70, 234), (45, 59, 234), (40, 50, 225)]
+CX_COLORS = [[CX_ROWS[r] if ch == "#" else None for ch in row] for r, row in enumerate(CX_SHAPE)]
+CX_LOOKS = ["cx run", "cx think", "cx celebrate", "cx wait", "cx idle"]
 
 
 def draw(fw, fh, pose, k, dark):
+    if pose.startswith("cx "): return draw_cx(fw, fh, pose, k, dark)
     im = Image.new("RGBA", (fw, fh), (0, 0, 0, 0)); px = im.load()
     def blk(x0, y0, col, s=B):
         for y in range(y0, y0 + s):
@@ -56,22 +65,66 @@ def draw(fw, fh, pose, k, dark):
     return im
 
 
+def draw_cx(fw, fh, pose, k, dark):
+    im = Image.new("RGBA", (fw, fh), (0, 0, 0, 0)); px = im.load()
+    def blk(x0, y0, col, s=B):
+        for y in range(y0, y0 + s):
+            for x in range(x0, x0 + s):
+                if 0 <= x < fw and 0 <= y < fh: px[x, y] = tuple(col) + (255,)
+    dy = {"cx run": [0, 0, -4, -4, 0, 0, 0], "cx celebrate": [0, -4, -8, -8, -4, 0, 0]}.get(pose, [0] * 7)[k]
+    ox, oy = 18, 6 + dy
+    for r, row in enumerate(CX_COLORS):
+        for c, col in enumerate(row):
+            if col is None: continue
+            if pose == "cx idle": col = SLEEP_BODY
+            if dark: col = INK
+            blk(ox + c * B, oy + r * B, col)
+    face = SLEEP_INK if pose == "cx idle" else EYE
+    sx = {"cx wait": [-1, -1, -1, 1, 1, 1, 0][k]}.get(pose, 0)    # looks left, then right
+    up = -1 if pose == "cx think" and 2 <= k <= 5 else 0
+    # The eye is the logo's ">" (shut: a flat dash when asleep or blinking).
+    if pose == "cx idle" or (pose == "cx run" and k == 6):
+        for c in (3, 4, 5): blk(ox + (c + sx) * B, oy + 6 * B, face)
+    elif pose == "cx celebrate":
+        for (c, r) in ((3, 6), (4, 5), (5, 6)): blk(ox + c * B, oy + r * B, face)   # happy: ^
+    else:
+        for (c, r) in ((3, 4), (4, 5), (5, 6), (4, 7), (3, 8)): blk(ox + (c + sx) * B, oy + (r + up) * B, face)
+    # The mouth is the "_" cursor; it blinks like a terminal while it works.
+    if not (pose in ("cx run", "cx think") and k in (3, 4)):
+        for c in (8, 9, 10, 11): blk(ox + (c + sx) * B, oy + (8 + up) * B, face)
+    fx = INK if dark else None
+    if pose == "cx think":
+        for i in range([1, 2, 3, 3, 3, 2, 1][k]): blk(70 + i * 6, 4, fx or DOT)
+    if pose == "cx wait" and k % 2 == 0:
+        blk(80, 2, fx or DOT); blk(80, 6, fx or DOT); blk(80, 14, fx or DOT)
+    if pose == "cx celebrate":
+        for (x, y) in [[(8, 10), (80, 4)], [(4, 22), (82, 14)], [(10, 4), (80, 24)]][k % 3]:
+            c = fx or SPARK; blk(x, y, c, 2); blk(x - 2, y + 2, c, 2); blk(x + 2, y + 2, c, 2); blk(x, y + 4, c, 2)
+    if pose == "cx idle":
+        s = 2; col = fx or SLEEP_INK
+        for (zx, zy, on) in [(76, 12, k >= 1), (82, 2, k >= 3)]:
+            if not on: continue
+            for i in range(3): blk(zx + i * s, zy, col, s); blk(zx + i * s, zy + 4 * s // 2 * 2, col, s)
+            blk(zx + 2 * s, zy + s, col, s); blk(zx + s, zy + 2 * s, col, s)
+    return im
+
+
 def main():
     meta = json.load(open(os.path.join(HERE, "critters.json")))
     sheet = Image.open(os.path.join(HERE, "critters.png")).convert("RGBA")
     fw, fh, off = meta["frameW"], meta["frameH"], meta["darkRowOffset"]
-    keep = [i for i, p in enumerate(meta["poses"]) if not p.startswith("agy ")]
+    keep = [i for i, p in enumerate(meta["poses"]) if not p.startswith(("agy ", "cx "))]
     light = [sheet.crop((0, i * fh, 7 * fw, (i + 1) * fh)) for i in keep]
     darkr = [sheet.crop((0, (i + off) * fh, 7 * fw, (i + off + 1) * fh)) for i in keep]
     for dark, rows in ((False, light), (True, darkr)):
-        for pose in LOOKS:
+        for pose in LOOKS + CX_LOOKS:
             row = Image.new("RGBA", (7 * fw, fh), (0, 0, 0, 0))
             for k in range(7): row.alpha_composite(draw(fw, fh, pose, k, dark), (k * fw, 0))
             rows.append(row)
     n = len(light)
     out = Image.new("RGBA", (7 * fw, 2 * n * fh), (0, 0, 0, 0))
     for i, r in enumerate(light + darkr): out.alpha_composite(r, (0, i * fh))
-    meta["poses"] = [meta["poses"][i] for i in keep] + LOOKS
+    meta["poses"] = [meta["poses"][i] for i in keep] + LOOKS + CX_LOOKS
     meta["darkRowOffset"] = n
     out.save(os.path.join(HERE, "critters.png"))
     json.dump(meta, open(os.path.join(HERE, "critters.json"), "w"))
