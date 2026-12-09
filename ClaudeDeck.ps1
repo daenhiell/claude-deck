@@ -68,7 +68,7 @@ public class DeckSpring : EasingFunctionBase {
 
   # Tile size and the look (kept ASCII-only: Windows PowerShell reads this file as ANSI).
   # Smaller on 2026-12-03 (user: "make it smaller"), was 156 x 150.
-  $TW = 116; $TH = 112
+  $TW = 116; $TH = 150   # 38 px on top for the chat bubble (user, 2026-12-09)
   # Colors and font from Agent Bay's black and white theme (user, 2026-12-03:
   # "copy style of agentbay", square corners kept). Orange is only for "needs
   # you" and the critters.
@@ -807,14 +807,44 @@ public class DeckSpring : EasingFunctionBase {
     $loud = $needs -or $done
     $ch = New-Character $a 5 $loud
     [System.Windows.Controls.Canvas]::SetLeft($ch, [Math]::Round(($TW - $ch.Width) / 2))
-    [System.Windows.Controls.Canvas]::SetTop($ch, 10)
+    [System.Windows.Controls.Canvas]::SetTop($ch, 48)
     [void]$art.Children.Add($ch)
 
     # Name, then the status line.
     $nameInk = Get-Brush $(if ($loud) { '#0A0A0A' } else { $NameInk })
     $lineInk = $(if ($loud) { $blackBrush } else { Get-Brush $Gray })
-    [void]$art.Children.Add((New-Label (Get-Cut ([string]$a.label) 16) 70 12 $nameInk 'SemiBold'))
-    [void]$art.Children.Add((New-Label $line 88 10 $lineInk $(if ($loud) { 'SemiBold' } else { 'Normal' })))
+    [void]$art.Children.Add((New-Label (Get-Cut ([string]$a.label) 16) 108 12 $nameInk 'SemiBold'))
+    [void]$art.Children.Add((New-Label $line 126 10 $lineInk $(if ($loud) { 'SemiBold' } else { 'Normal' })))
+    # The chat talks to you: its last message in a speech bubble over its critter (user, 2026-12-09).
+    $say = Get-SayText ([string]$a.id)
+    if ($say) {
+      $sb = New-Object System.Windows.Controls.Border
+      $sb.Width = $TW - 16; $sb.Height = 32; $sb.CornerRadius = 6; $sb.Padding = '5,3,5,3'
+      $sb.Background = Get-Brush '#F5F5F5'
+      $st = New-Object System.Windows.Controls.TextBlock
+      $st.Text = $say; $st.FontSize = 9.5; $st.LineHeight = 12; $st.LineStackingStrategy = 'BlockLineHeight'
+      $st.TextWrapping = 'Wrap'; $st.TextTrimming = 'CharacterEllipsis'; $st.Foreground = $blackBrush
+      $sb.Child = $st
+      [System.Windows.Controls.Canvas]::SetLeft($sb, 8); [System.Windows.Controls.Canvas]::SetTop($sb, 6)
+      $tail = New-Object System.Windows.Shapes.Polygon
+      $tail.Points = [System.Windows.Media.PointCollection]::Parse('0,0 10,0 5,6'); $tail.Fill = $sb.Background
+      [System.Windows.Controls.Canvas]::SetLeft($tail, [Math]::Round($TW / 2) - 5); [System.Windows.Controls.Canvas]::SetTop($tail, 37)
+      $pop = New-Object System.Windows.Controls.Canvas
+      [void]$pop.Children.Add($sb); [void]$pop.Children.Add($tail)
+      # A new message pops in; the same one stays still on every redraw.
+      if ($script:SayShown[[string]$a.id] -ne $say) {
+        $script:SayShown[[string]$a.id] = $say
+        $pop.RenderTransformOrigin = '0.5,1'; $pop.Width = $TW; $pop.Height = 43
+        $sc = New-Object System.Windows.Media.ScaleTransform 0.6, 0.6; $pop.RenderTransform = $sc; $pop.Opacity = 0
+        $be = New-Object System.Windows.Media.Animation.BackEase; $be.EasingMode = 'EaseOut'; $be.Amplitude = 0.5
+        foreach ($dp in [System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty) {
+          $an = New-Object System.Windows.Media.Animation.DoubleAnimation 1, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(320))); $an.EasingFunction = $be
+          $sc.BeginAnimation($dp, $an)
+        }
+        $pop.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation 1, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(160)))))
+      }
+      [void]$art.Children.Add($pop)
+    }
     [void]$tile.Children.Add($art)
     if ($a._sleeping) { $tile.Opacity = 0.85 }
 
@@ -855,11 +885,17 @@ public class DeckSpring : EasingFunctionBase {
   $script:SaidCache = @{}
   function Get-LastSaid([string]$cli) {
     try {
-      $f = $null
-      foreach ($root in $ProjRoots) {
-        if (-not (Test-Path $root)) { continue }
-        $f = Get-ChildItem $root -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($f) { break }
+      # The file's path is cached: a recursive search on every redraw is too slow for every tile's bubble.
+      $fp = $script:SaidPath[$cli]
+      if (-not $fp -or -not (Test-Path -LiteralPath $fp)) {
+        $fp = $null
+        foreach ($root in $ProjRoots) {
+          if (-not (Test-Path $root)) { continue }
+          $hit = Get-ChildItem $root -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($hit) { $fp = $hit.FullName; break }
+        }
+        if (-not $fp) { return '' }
+        $script:SaidPath[$cli] = $fp
       }
       if (-not $f) { return '' }
       $c = $script:SaidCache[$cli]
@@ -906,6 +942,7 @@ public class DeckSpring : EasingFunctionBase {
     $b.Margin = $(if ([double]$script:Settings.deckSize -lt 0.7) { '0' } else { '2' })
     $b.Background = Get-Brush '#0F0F0F'
     $b.BorderBrush = Get-Brush '#1C1C1C'
+  $script:SaidPath = @{}
     $b.BorderThickness = '1'
     return $b
   }
@@ -917,7 +954,7 @@ public class DeckSpring : EasingFunctionBase {
     try {
       $rows = @($list | ForEach-Object {
         $i = $script:CharOf[[string]$_.id]
-        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }); kind = $(if ($_.kind) { [string]$_.kind } else { 'claude' }) }
+        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); say = (Get-SayText ([string]$_.id)); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }); kind = $(if ($_.kind) { [string]$_.kind } else { 'claude' }) }
       })
       $json = ConvertTo-Json -InputObject @{ at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); chats = $rows } -Depth 4 -Compress
       $tmp = Join-Path $Here 'phone-view.json.tmp'
@@ -939,6 +976,15 @@ public class DeckSpring : EasingFunctionBase {
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     # Chats that just finished get a chat bubble (not the ones already done at start).
     $fresh = @()
+  # Bubble text: the last message as plain words (no markdown), short enough for two lines.
+  $script:SayShown = @{}
+  function Get-SayText([string]$cli) {
+    $t = Get-LastSaid $cli
+    if (-not $t) { return '' }
+    $t = $t -replace '\[([^\]]*)\]\([^)]*\)', '$1' -replace '[*_`#>|]', '' -replace '\s+', ' '
+    return (Get-Cut $t.Trim() 90)
+  }
+
     foreach ($a in $list) {
       $id = [string]$a.id
       if ($a.status -eq 'done') {

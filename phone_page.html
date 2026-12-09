@@ -200,7 +200,7 @@ body.deckmode #bar{display:none}
 #popX:active{background:#262626}
 #popGrid{display:grid;grid-template-columns:repeat(var(--pc,4),120px);justify-content:end}
 #pop.left #popGrid{justify-content:start}
-.dt{position:relative;width:116px;height:112px;margin:2px;background:#181818;border:2px solid #262626;padding:0;text-align:left;color:#EEEEEE}
+.dt{position:relative;width:116px;height:150px;margin:2px;background:#181818;border:2px solid #262626;padding:0;text-align:left;color:#EEEEEE}
 .dt.needs{background:#FF5A0A;border-color:#FF5A0A}
 .dt.done{background:#22C55E;border-color:#22C55E;animation:dglow .9s ease-in-out infinite alternate}
 @keyframes dglow{from{box-shadow:0 0 4px rgba(74,222,128,.9)}to{box-shadow:0 0 18px rgba(74,222,128,.9)}}
@@ -211,16 +211,24 @@ body.deckmode #bar{display:none}
 @keyframes dfrom{from{background:var(--from);border-color:var(--from)}}
 @keyframes dpulse{0%{box-shadow:0 0 0 rgba(74,222,128,0)}25%{box-shadow:0 0 20px rgba(74,222,128,.95)}100%{box-shadow:0 0 0 rgba(74,222,128,0)}}
 @keyframes din{from{opacity:0;transform:scale(.94)}}
-.dt .pbt{position:absolute;left:50%;top:84px;height:20px;padding:0 10px;transform:translateX(-50%);font-size:10px}
+.dt .pbt{position:absolute;left:50%;top:122px;height:20px;padding:0 10px;transform:translateX(-50%);font-size:10px}
 .dt .pbt:active{transform:translateX(-50%) translateY(1px) scale(.97)}
 @media (prefers-reduced-motion:reduce){#popBody,#pop.on #popBody{transition-duration:1ms!important;transition-delay:0s!important}.dt{animation:none!important}.dt svg{display:none}}
 .dt.sleeping{opacity:.85}
-.dt canvas{position:absolute;left:16px;top:8px;width:81px;height:55px;image-rendering:pixelated;image-rendering:crisp-edges}
+.dt canvas{position:absolute;left:16px;top:46px;width:81px;height:55px;image-rendering:pixelated;image-rendering:crisp-edges}
 .dt .nm,.dt .ln{position:absolute;left:6px;width:100px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:normal}
-.dt .nm{top:68px;font-size:12px;font-weight:600}
-.dt .ln{top:86px;font-size:10px;color:#8D8D8D}
+.dt .nm{top:106px;font-size:12px;font-weight:600}
+.dt .ln{top:124px;font-size:10px;color:#8D8D8D}
 .dt.needs .nm,.dt.done .nm{color:#0A0A0A}
 .dt.needs .ln,.dt.done .ln{color:#0A0A0A;font-weight:600}
+/* The chat talks to you: its last message in a speech bubble over its critter (user, 2026-12-09). */
+.dt .say{position:absolute;left:6px;top:4px;width:100px;height:32px;box-sizing:border-box;padding:3px 5px;border-radius:6px;background:#F5F5F5;color:#0A0A0A;
+  font:500 9.5px/12px "Segoe UI",system-ui,sans-serif;transform-origin:50% 100%}
+.dt .say span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.dt .say:after{content:"";position:absolute;left:45px;top:31px;border:5px solid transparent;border-top:6px solid #F5F5F5;border-bottom:0}
+.dt .say.pop{animation:spop .32s cubic-bezier(.34,1.56,.64,1)}
+@keyframes spop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.dt .say.pop{animation:none}}
 .dt svg{position:absolute;left:-2px;top:-2px;overflow:visible;pointer-events:none}
 .dt svg .head{filter:drop-shadow(0 0 5px #FFFFFF)}
 #popEmpty{color:#8D8D8D;font-size:11px;padding:6px 8px 10px}
@@ -706,7 +714,7 @@ function placeBubble(snap) {
   if (snap !== false) bpos.y = top;
 }
 // The floating deck, ported from ClaudeDeck.ps1 (New-Tile, Open-Deck, Close-Deck).
-const TW = 116, TH = 112, LOOP = ((TW - 2) + (TH - 2)) * 2 / 2, HALF = LOOP / 2, PERIOD = 2600;
+const TW = 116, TH = 150, FTH = 112, LOOP = ((TW - 2) + (TH - 2)) * 2 / 2, HALF = LOOP / 2, PERIOD = 2600;
 function hashOf(s) { let n = 0; for (const ch of String(s)) n = (n * 31 + ch.charCodeAt(0)) % 1000003; return n; }
 function cut(t, max) { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > max ? t.slice(0, max - 1) + "…" : t; }
 // One comet with a fading tail runs round a working tile at an even speed (border beam, 21st.dev).
@@ -729,6 +737,7 @@ function comets(id) {
   return svg;
 }
 const lastSeen = new Map();  // id -> status at the last draw, for the fades
+const lastSay = new Map();   // id -> bubble text at the last draw, so a new message pops
 const FILL = { needs: "#FF5A0A", done: "#22C55E" };
 function deckTile(c) {
   const loud = c.status === "needs" || c.status === "done";
@@ -742,6 +751,11 @@ function deckTile(c) {
   if (c.status === "working") t.append(comets(c.id));
   const cv = el("canvas"); cv.width = meta ? meta.frameW : 90; cv.height = meta ? meta.frameH : 61;
   cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = loud ? "1" : "0"; cv._k = -1;
+  if (c.say) {
+    const sb = el("div", "say" + (lastSay.has(c.id) && lastSay.get(c.id) !== c.say ? " pop" : "")), sp = el("span", "", c.say);
+    sb.append(sp); t.append(sb);
+  }
+  lastSay.set(c.id, c.say || "");
   t.append(cv, el("div", "nm", cut(c.label || "chat", 16)));
   // A question can be answered here: say so on the tile.
   if (c.status === "needs" && c.ask && c.ask.kind === "question") t.append(el("span", "pbt main", "Answer"));
@@ -803,7 +817,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") headsOpen(fa
 window.addEventListener("hashchange", () => headsOpen(false));
 let headsSig = "";
 function drawHeads(force) {
-  const sig = JSON.stringify(chats.map(c => [c.id, c.status, c.label, c.line, c.sleeping, c.ask && c.ask.kind]));
+  const sig = JSON.stringify(chats.map(c => [c.id, c.status, c.label, c.line, c.say, c.sleeping, c.ask && c.ask.kind]));
   if (!force && sig === headsSig) return;
   headsSig = sig;
   const grid = $("popGrid"); grid.replaceChildren();
@@ -851,16 +865,16 @@ function drawFloat() {
     const fill = c.status === "needs" ? "#FF5A0A" : c.status === "done" ? "#22C55E" : "#181818";
     g.save();
     if (c.status === "done") { g.shadowColor = "rgba(74,222,128,.9)"; g.shadowBlur = 4 + 14 * (0.5 + 0.5 * Math.sin(now / 900 * Math.PI)); }
-    g.fillStyle = fill; g.fillRect(x, y, TW, TH); g.restore();
-    if (!loud) { g.strokeStyle = "#262626"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); }
+    g.fillStyle = fill; g.fillRect(x, y, TW, FTH); g.restore();
+    if (!loud) { g.strokeStyle = "#262626"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, TW - 2, FTH - 2); }
     if (c.status === "working") {
       // The comet, as on the tiles.
-      const P = LOOP * 2, base = (hashOf(c.id) % Math.floor(P)) + ((now % BEAM) / BEAM) * P;
+      const P = (TW - 2 + FTH - 2) * 2, base = (hashOf(c.id) % Math.floor(P)) + ((now % BEAM) / BEAM) * P;
       for (const [len, op] of [[44, .15], [22, .4], [8, 1]]) {
         g.save(); g.globalAlpha = op; g.strokeStyle = "#EEEEEE"; g.lineWidth = 2; g.lineCap = "round";
         if (len === 8) { g.shadowColor = "#FFFFFF"; g.shadowBlur = 10; }
         g.setLineDash([len, P - len]); g.lineDashOffset = -(base - len);
-        g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); g.restore();
+        g.strokeRect(x + 1, y + 1, TW - 2, FTH - 2); g.restore();
       }
     }
     if (meta && sheet.complete) {
@@ -983,7 +997,7 @@ async function refresh() {
   if (!r.ok) { $("ttlS").textContent = "The deck isn't answering"; return; }
   chats = r.j.chats || [];
   setPaired(true);
-  const s = JSON.stringify(chats.map(c => [c.id, c.label, c.status, c.activity, c.line, c.row, c.sleeping, c.kind, c.ask && c.ask.id, c.ask && c.ask.open]));
+  const s = JSON.stringify(chats.map(c => [c.id, c.label, c.status, c.activity, c.line, c.say, c.row, c.sleeping, c.kind, c.ask && c.ask.id, c.ask && c.ask.open]));
   if (s === stateSig) return;
   stateSig = s;
   noticeChanges();
