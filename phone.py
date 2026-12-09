@@ -124,7 +124,6 @@ def agents():
         if v:
             a["label"] = v.get("label") or a["label"]
             a["line"] = v.get("line")
-            a["say"] = v.get("say")
             a["row"] = v.get("row")
             a["sleeping"] = bool(v.get("sleeping"))
     # Synced with the PC deck (user, 2026-12-03: "dapat synced sa claude deck"):
@@ -136,7 +135,7 @@ def agents():
         for v in view.values():
             k = str(v.get("id"))
             a = out.get(k) or {"id": k, "activity": "", "model": "", "contextPct": 0, "since": None, "ask": None,
-                               "label": v.get("label"), "line": v.get("line"), "say": v.get("say"), "row": v.get("row"), "sleeping": bool(v.get("sleeping"))}
+                               "label": v.get("label"), "line": v.get("line"), "row": v.get("row"), "sleeping": bool(v.get("sleeping"))}
             a["status"] = v.get("status") or a.get("status")
             a["kind"] = v.get("kind") or "claude"
             synced.append(a)
