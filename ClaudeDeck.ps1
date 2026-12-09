@@ -219,6 +219,59 @@ public class DeckSpring : EasingFunctionBase {
         $since = [double]$a.since
         if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
         $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
+  # Antigravity chats join by themselves too, like the Claude ones (user, 2026-12-09: "same system"):
+  # a conversation whose transcript changed in the last 10 minutes gets a card, even when the hook
+  # did not run. A card the hook wrote later than the transcript is left alone (it knows more).
+  $AgyBrain = Join-Path $env:USERPROFILE '.gemini\antigravity\brain'
+  $script:AgySeen = @{}
+  function Sync-AgyCards([string]$cardDir) {
+    if (-not (Test-Path $AgyBrain)) { return }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    foreach ($d in @(Get-ChildItem $AgyBrain -Directory -ErrorAction SilentlyContinue)) {
+      if ($d.Name -notmatch '^[0-9a-fA-F-]{36}$') { continue }
+      $fi = Get-Item -LiteralPath (Join-Path $d.FullName '.system_generated\logs\transcript.jsonl') -ErrorAction SilentlyContinue
+      if (-not $fi) { continue }
+      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
+      if (($now - $mt) -gt $SleepMs -or $script:AgySeen[$d.Name] -eq $mt) { continue }
+      $script:AgySeen[$d.Name] = $mt
+      try {
+        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
+        $card = Join-Path $cardDir "$($d.Name).json"
+        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
+        if ($old -and [double]$old.updatedAt -ge $mt) { continue }
+        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+          $sr = New-Object IO.StreamReader($fs)
+          $headTxt = $(if ($old -and $old.label) { '' } else { $buf = New-Object char[] 65536; $n = $sr.Read($buf, 0, 65536); New-Object string ($buf, 0, $n) })
+          [void]$fs.Seek([Math]::Max(0, $fs.Length - 131072), 'Begin'); $sr.DiscardBufferedData(); $tailTxt = $sr.ReadToEnd()
+        } finally { $fs.Close() }
+        $label = $(if ($old -and $old.label) { [string]$old.label } else { '' })
+        if (-not $label) {
+          foreach ($ln in ($headTxt -split "`n")) {
+            if ($ln -notmatch '"source"\s*:\s*"USER_EXPLICIT"') { continue }
+            try { $label = ([string]($ln | ConvertFrom-Json).content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } catch {}
+            if ($label) { break }
+          }
+        }
+        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
+        # Working until the model gives a final answer: its last step done, with no tool call.
+        $st = 'working'; $model = $(if ($old) { [string]$old.model } else { '' })
+        $lines = @($tailTxt -split "`n" | Where-Object { $_.Trim().StartsWith('{') })
+        if ($lines.Count) {
+          try {
+            $last = $lines[-1] | ConvertFrom-Json
+            if ($last.model) { $model = [string]$last.model }
+            if ($last.source -eq 'MODEL' -and $last.status -eq 'DONE' -and -not $last.tool_calls) { $st = 'done' }
+          } catch {}
+        }
+        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
+        $c = [ordered]@{ id = $d.Name; kind = 'agy'; label = $(if ($label) { $label } else { 'Antigravity chat' }); labelFrom = 'transcript'
+          status = $st; activity = $st; model = $model; cwd = ''; startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
+        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) agy sync $($d.Name): $_" }
+    }
+  }
+
         $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
         $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
         $a | Add-Member -NotePropertyName _key -NotePropertyValue '' -Force
@@ -253,6 +306,7 @@ public class DeckSpring : EasingFunctionBase {
       if ($script:Hidden.ContainsKey($cid) -and [double]$script:Hidden[$cid] -ge $fresh) { continue }
       $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cid; label = [string]$c.title }; Save-Extras
     }
+    Sync-AgyCards $agyDir
     if ($script:Extras.Count) {
       $chats = Get-AppChats
       $have = @($list | ForEach-Object { [string]$_.id })
