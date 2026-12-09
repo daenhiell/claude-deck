@@ -177,6 +177,52 @@ public class DeckSpring : EasingFunctionBase {
   }
 
   # Every live card from every store file, most urgent first.
+  # Codex chats join the same way (user, 2026-12-09: "Codex din"): its rollout files under
+  # ~\.codex\sessions\<date>\, names from session_index.jsonl. Working = a task started and not
+  # finished yet. Its own review threads ("Guardian review") are left out.
+  $CodexHome = Join-Path $env:USERPROFILE '.codex'
+  $script:CodexSeen = @{}
+  function Sync-CodexCards([string]$cardDir) {
+    $root = Join-Path $CodexHome 'sessions'
+    if (-not (Test-Path $root)) { return }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $files = foreach ($day in (Get-Date), (Get-Date).AddDays(-1)) {
+      $d = Join-Path $root $day.ToString('yyyy\\MM\\dd')
+      if (Test-Path $d) { Get-ChildItem $d -Filter 'rollout-*.jsonl' -ErrorAction SilentlyContinue }
+    }
+    $names = $null
+    foreach ($fi in @($files)) {
+      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
+      if (($now - $mt) -gt $SleepMs -or $script:CodexSeen[$fi.Name] -eq $mt) { continue }
+      $script:CodexSeen[$fi.Name] = $mt
+      $m = [regex]::Match($fi.BaseName, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')
+      if (-not $m.Success) { continue }
+      $id = $m.Groups[1].Value
+      try {
+        if ($null -eq $names) {
+          $names = @{}
+          try { foreach ($ln in [IO.File]::ReadAllLines((Join-Path $CodexHome 'session_index.jsonl'))) { try { $j = $ln | ConvertFrom-Json; if ($j.id) { $names[[string]$j.id] = [string]$j.thread_name } } catch {} } } catch {}
+        }
+        $label = [string]$names[$id]
+        if ($label -eq 'Guardian review') { continue }
+        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
+        try { [void]$fs.Seek([Math]::Max(0, $fs.Length - 262144), 'Begin'); $tail = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
+        $started = $tail.LastIndexOf('"type":"task_started"'); $ended = [Math]::Max($tail.LastIndexOf('"type":"task_complete"'), $tail.LastIndexOf('"type":"turn_aborted"'))
+        if ($started -lt 0 -and $ended -lt 0) { continue }   # nothing has run in it yet
+        $st = $(if ($started -gt $ended) { 'working' } else { 'done' })
+        $card = Join-Path $cardDir "$id.json"
+        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
+        if (-not $label) { $label = $(if ($old -and $old.label) { [string]$old.label } else { 'Codex chat' }) }
+        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
+        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
+        $c = [ordered]@{ id = $id; kind = 'codex'; label = $label; labelFrom = 'codex'; status = $st; activity = $st; model = ''; cwd = ''
+          startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
+        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
+        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) codex sync ${id}: $_" }
+    }
+  }
+
   function Get-Agents {
     $script:FocNow = $null
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -272,96 +318,6 @@ public class DeckSpring : EasingFunctionBase {
     }
   }
 
-  # Codex chats join the same way (user, 2026-12-09: "Codex din"): its rollout files under
-  # ~\.codex\sessions\<date>\, names from session_index.jsonl. Working = a task started and not
-  # finished yet. Its own review threads ("Guardian review") are left out.
-  $CodexHome = Join-Path $env:USERPROFILE '.codex'
-  $script:CodexSeen = @{}
-  function Sync-CodexCards([string]$cardDir) {
-    $root = Join-Path $CodexHome 'sessions'
-    if (-not (Test-Path $root)) { return }
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $files = foreach ($day in (Get-Date), (Get-Date).AddDays(-1)) {
-      $d = Join-Path $root $day.ToString('yyyy\\MM\\dd')
-      if (Test-Path $d) { Get-ChildItem $d -Filter 'rollout-*.jsonl' -ErrorAction SilentlyContinue }
-    }
-    $names = $null
-    foreach ($fi in @($files)) {
-      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-      if (($now - $mt) -gt $SleepMs -or $script:CodexSeen[$fi.Name] -eq $mt) { continue }
-      $script:CodexSeen[$fi.Name] = $mt
-      $m = [regex]::Match($fi.BaseName, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')
-      if (-not $m.Success) { continue }
-      $id = $m.Groups[1].Value
-      try {
-        if ($null -eq $names) {
-          $names = @{}
-          try { foreach ($ln in [IO.File]::ReadAllLines((Join-Path $CodexHome 'session_index.jsonl'))) { try { $j = $ln | ConvertFrom-Json; if ($j.id) { $names[[string]$j.id] = [string]$j.thread_name } } catch {} } } catch {}
-        }
-        $label = [string]$names[$id]
-        if ($label -eq 'Guardian review') { continue }
-        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
-        try { [void]$fs.Seek([Math]::Max(0, $fs.Length - 262144), 'Begin'); $tail = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
-        $started = $tail.LastIndexOf('"type":"task_started"'); $ended = [Math]::Max($tail.LastIndexOf('"type":"task_complete"'), $tail.LastIndexOf('"type":"turn_aborted"'))
-        if ($started -lt 0 -and $ended -lt 0) { continue }   # nothing has run in it yet
-        $st = $(if ($started -gt $ended) { 'working' } else { 'done' })
-        $card = Join-Path $cardDir "$id.json"
-        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
-        if (-not $label) { $label = $(if ($old -and $old.label) { [string]$old.label } else { 'Codex chat' }) }
-        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
-        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
-        $c = [ordered]@{ id = $id; kind = 'codex'; label = $label; labelFrom = 'codex'; status = $st; activity = $st; model = ''; cwd = ''
-          startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
-        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
-        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
-      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) codex sync ${id}: $_" }
-    }
-  }
-
-  function Get-Agents {
-    $script:FocNow = $null
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $list = @()
-    foreach ($dir in $StoreDirs) {
-      if (-not (Test-Path $dir)) { continue }
-      foreach ($file in Get-ChildItem $dir -Filter 'session-deck*.json' -ErrorAction SilentlyContinue) {
-        try { $json = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
-        foreach ($p in $json.PSObject.Properties) {
-          if (-not $p.Name.StartsWith('agent:')) { continue }
-          $a = $p.Value
-          if (($now - [double]$a.updatedAt) -gt $GoneMs) { continue }
-          $since = $(if ($a.since) { [double]$a.since } else { [double]$a.startedAt })
-          if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
-          $sleepy = ([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)
-          # In use = you focused it in the app within the window, or the app is in front on it right now.
-          if ($sleepy) {
-            if ($null -eq $script:FocNow) {
-              $fm = Get-AppFocus; $ft = 0; foreach ($fv in $fm.Values) { if ([double]$fv -gt $ft) { $ft = [double]$fv } }
-              $script:FocNow = @{ map = $fm; top = $ft; front = (Test-ClaudeForeground) }
-            }
-            $fa = $(if ($script:FocNow.map.ContainsKey([string]$a.id)) { [double]$script:FocNow.map[[string]$a.id] } else { 0 })
-            if ($fa -gt 0 -and ((($now - $fa) -lt $SleepMs) -or ($script:FocNow.front -and $fa -eq $script:FocNow.top))) { $sleepy = $false }
-          }
-          $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue $sleepy -Force
-          $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
-          $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
-          $a | Add-Member -NotePropertyName _key -NotePropertyValue $p.Name -Force
-          $list += $a
-        }
-      }
-    }
-    # Antigravity conversations (user, 2026-12-07): ag_hook.py keeps one card each in agy\.
-    $agyDir = Join-Path $Here 'agy'
-    Sync-AgyCards $agyDir
-    Sync-CodexCards $agyDir   # Codex cards live next to the Antigravity ones
-    if (Test-Path $agyDir) {
-      foreach ($file in Get-ChildItem $agyDir -Filter '*.json' -ErrorAction SilentlyContinue) {
-        try { $a = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
-        if (-not $a.id -or ($now - [double]$a.updatedAt) -gt $AgyGoneMs) { continue }
-        if ([string]$a.status -eq 'working' -and ($now - [double]$a.updatedAt) -gt $AgyQuietMs) { $a.status = 'done'; $a.activity = 'done'; $a.since = [double]$a.updatedAt }
-        $since = [double]$a.since
-        if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
-        $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
         $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
         $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
         $a | Add-Member -NotePropertyName _key -NotePropertyValue '' -Force
@@ -397,6 +353,7 @@ public class DeckSpring : EasingFunctionBase {
       $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cid; label = [string]$c.title }; Save-Extras
     }
     Sync-AgyCards $agyDir
+    Sync-CodexCards $agyDir   # Codex cards live next to the Antigravity ones
     if ($script:Extras.Count) {
       $chats = Get-AppChats
       $have = @($list | ForEach-Object { [string]$_.id })
@@ -549,12 +506,6 @@ public class DeckSpring : EasingFunctionBase {
     $key = "$row|$dark|$k"
     if (-not $script:FrameCache.ContainsKey($key)) {
       $r = $row + $(if ($dark) { [int]$Sheet.darkRowOffset } else { 0 })
-  # Antigravity chats get the Antigravity critter (user, 2026-12-09: its logo with Claude-style eyes),
-  # drawn by make_agy_critters.py into the same sheet; Claude chats never get these rows.
-  $AgyLooks = @(foreach ($p in 'agy run', 'agy think', 'agy celebrate', 'agy wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
-  $AgyIdle = [array]::IndexOf(@($Sheet.poses), 'agy idle')
-  $CxLooks = @(foreach ($p in 'cx run', 'cx think', 'cx celebrate', 'cx wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
-  $CxIdle = [array]::IndexOf(@($Sheet.poses), 'cx idle')
       $rect = New-Object System.Windows.Int32Rect -ArgumentList ($k * $FW), ($r * $FH), $FW, $FH
       $crop = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $atlas, $rect
       $crop.Freeze()
@@ -589,14 +540,6 @@ public class DeckSpring : EasingFunctionBase {
     return [int]$Looks[$i]
   }
   function New-Character($a, [double]$px, [bool]$dark) {
-    if ([string]$a.kind -eq 'codex' -and $CxLooks.Count) {
-      if ($a._sleeping -and $CxIdle -ge 0) { return $CxIdle }
-      return [int]$CxLooks[(Get-Hash $id) % $CxLooks.Count]
-    }
-    if ([string]$a.kind -eq 'agy' -and $AgyLooks.Count) {
-      if ($a._sleeping -and $AgyIdle -ge 0) { return $AgyIdle }
-      return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
-    }
     $row = Get-CharRow $a
     if ($a._sleeping) { $dark = $false }
     $scale = $px / 5 * 0.9
@@ -615,6 +558,8 @@ public class DeckSpring : EasingFunctionBase {
   # drawn by make_agy_critters.py into the same sheet; Claude chats never get these rows.
   $AgyLooks = @(foreach ($p in 'agy run', 'agy think', 'agy celebrate', 'agy wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
   $AgyIdle = [array]::IndexOf(@($Sheet.poses), 'agy idle')
+  $CxLooks = @(foreach ($p in 'cx run', 'cx think', 'cx celebrate', 'cx wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
+  $CxIdle = [array]::IndexOf(@($Sheet.poses), 'cx idle')
   # Jump to a chat in the Claude app (user, 2026-12-03: "when clicked it goes
   # straight here to claude"). The app's own session files map the chat's CLI
   # id (the card's id) to its app id; claude://claude.ai/epitaxy/<app id>
@@ -648,6 +593,10 @@ public class DeckSpring : EasingFunctionBase {
     if ($main) { $exe = $main.ExecutablePath }
     if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
     if (-not $exe) { return $false }
+    if ([string]$a.kind -eq 'codex' -and $CxLooks.Count) {
+      if ($a._sleeping -and $CxIdle -ge 0) { return $CxIdle }
+      return [int]$CxLooks[(Get-Hash $id) % $CxLooks.Count]
+    }
     if ([string]$a.kind -eq 'agy' -and $AgyLooks.Count) {
       if ($a._sleeping -and $AgyIdle -ge 0) { return $AgyIdle }
       return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
@@ -656,14 +605,14 @@ public class DeckSpring : EasingFunctionBase {
     if ($url) { $args2 += " $url" }
     Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList $args2 -WindowStyle Hidden
     return $true
+  }
+
+  function Open-InClaude($a) {
     # A Codex chat: bring up the Codex app (it has no link to one thread).
     if ([string]$a.kind -eq 'codex') {
       try { Start-Process 'explorer.exe' 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'; return $true }
       catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) open codex failed: $_"; Show-Chat "can't open Codex" 'the Codex app did not start'; return $false }
     }
-  }
-
-  function Open-InClaude($a) {
     # An Antigravity chat: bring up Antigravity on that chat's folder (no link opens one conversation).
     if ([string]$a.kind -eq 'agy') {
       $exe = Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'
