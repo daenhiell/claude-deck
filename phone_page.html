@@ -189,8 +189,8 @@ body.deckmode #bar{display:none}
 #pop.on #popBody{opacity:1;transform:none;visibility:visible;
   transition:opacity .3s cubic-bezier(.22,1,.36,1) .12s,transform .34s cubic-bezier(.22,1,.36,1) .12s,visibility 0s}
 #pop.left #popBody{right:auto;left:0}
-#popHead{height:36px;margin:0 calc(46px / var(--k,1)) 4px 2px;display:flex;align-items:center;white-space:nowrap}
-#pop.left #popHead{margin:0 2px 4px calc(46px / var(--k,1))}
+#pop.up #popBody{top:auto;bottom:0}
+#popHead{height:36px;margin:0 2px 4px 2px;display:flex;align-items:center;white-space:nowrap}
 .pbt{height:24px;padding:0 11px;border-radius:4px;border:1px solid #2E2E2E;background:#1A1A1A;color:#EEEEEE;font:600 11px "Segoe UI",system-ui,sans-serif}
 .pbt.main{background:#E8E8E8;border-color:#E8E8E8;color:#111111}
 .pbt:active{background:#262626;border-color:#3D3D3D}.pbt.main:active{background:#FFFFFF;border-color:#FFFFFF}
@@ -725,32 +725,25 @@ function deckTile(c) {
   t.onclick = () => goChat(c.id);
   return t;
 }
-let openShift = null;
+const GAP = 10;  // space between the logo and the deck (user, 2026-12-09: "hindi sila magdikit")
 function headsOpen(on) {
   const box = heads, body = $("popBody");
   if (on) {
     hidePeek(); drawHeads();
-    const left = bpos.side === "l";
-    box.classList.toggle("left", left);
-    // Natural size, then shrink the whole deck to fit the phone (the PC's Deck size does the same).
-    body.style.zoom = 1; body.style.setProperty("--k", 1);
-    let nat = body.getBoundingClientRect();
-    let k = 0.85 * Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
-    // The header's room for the bubble depends on k, so size once more with it.
-    body.style.setProperty("--k", k); nat = body.getBoundingClientRect();
-    k = 0.85 * Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
+    const left = bpos.side === "l", r = bubble.getBoundingClientRect();
+    // Opens below the logo, or above it when there is more room there.
+    const below = window.innerHeight - r.bottom - GAP - 10, above = r.top - GAP - 10, up = above > below;
+    box.classList.toggle("left", left); box.classList.toggle("up", up);
+    // Natural size, then shrink the whole deck to fit (the PC's Deck size does the same), at 85%.
+    body.style.zoom = 1;
+    const nat = body.getBoundingClientRect();
+    const k = 0.85 * Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (up ? above : below) / nat.height);
     body.style.zoom = k;
-    const W = Math.ceil(nat.width * k), H = Math.ceil(nat.height * k);
-    box.style.setProperty("--W", W + "px"); box.style.setProperty("--H", H + "px");
-    // The box grows down from the bubble; with no room below, the bubble rides up first.
-    const r = bubble.getBoundingClientRect();
-    const top = Math.max(10, Math.min(r.top, window.innerHeight - 10 - H));
-    if (top !== r.top) { openShift = bpos.y; bpos.y = top; placeBubble(true); }
-    box.style.top = top + "px";
+    box.style.setProperty("--W", Math.ceil(nat.width * k) + "px"); box.style.setProperty("--H", Math.ceil(nat.height * k) + "px");
+    box.style.top = up ? "auto" : (r.bottom + GAP) + "px";
+    box.style.bottom = up ? (window.innerHeight - r.top + GAP) + "px" : "auto";
     box.style.left = left ? r.left + "px" : "auto";
     box.style.right = left ? "auto" : (window.innerWidth - r.right) + "px";
-  } else if (openShift !== null && box.classList.contains("on")) {
-    bpos.y = openShift; openShift = null; setTimeout(() => placeBubble(true), 200);
   }
   box.classList.toggle("on", on);
   $("popScrim").classList.toggle("on", on);
