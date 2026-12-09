@@ -417,7 +417,7 @@ public class DeckSpring : EasingFunctionBase {
   function Set-Characters($list) {
     $live = @($list | ForEach-Object { [string]$_.id })
     foreach ($id in @($script:CharOf.Keys)) { if ($live -notcontains $id) { $script:CharOf.Remove($id) } }
-    foreach ($a in @($list | Sort-Object { [double]$_.startedAt })) {
+    foreach ($a in @($list | Where-Object { [string]$_.kind -ne 'agy' } | Sort-Object { [double]$_.startedAt })) {
       $id = [string]$a.id
       if ($script:CharOf.ContainsKey($id)) { continue }
       $taken = @($script:CharOf.Values)
@@ -431,11 +431,16 @@ public class DeckSpring : EasingFunctionBase {
 
   # A chat's critter as an image, $px / 5 of the sheet's size (5 = tile
   # size), played by the frame timer below.
-  function New-Character($a, [double]$px, [bool]$dark) {
+  # The sheet row a chat's critter plays: its own look, or the sleeping one. Shared with the phone view.
+  function Get-CharRow($a) {
     $id = [string]$a.id
     $i = $(if ($script:CharOf.ContainsKey($id)) { $script:CharOf[$id] } else { (Get-Hash $id) % $Looks.Count })
-    $row = [int]$Looks[$i]
-    if ($a._sleeping) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle'); if ($zz -ge 0) { $row = $zz; $dark = $false } }
+    if ($a._sleeping) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle'); if ($zz -ge 0) { return $zz } }
+    return [int]$Looks[$i]
+  }
+  function New-Character($a, [double]$px, [bool]$dark) {
+    $row = Get-CharRow $a
+    if ($a._sleeping) { $dark = $false }
     $scale = $px / 5 * 0.9
     $img = New-Object System.Windows.Controls.Image
     $img.Width = [Math]::Round($FW * $scale); $img.Height = [Math]::Round($FH * $scale)
@@ -448,6 +453,10 @@ public class DeckSpring : EasingFunctionBase {
     return $img
   }
 
+  # Antigravity chats get the Antigravity critter (user, 2026-12-09: its logo with Claude-style eyes),
+  # drawn by make_agy_critters.py into the same sheet; Claude chats never get these rows.
+  $AgyLooks = @(foreach ($p in 'agy run', 'agy think', 'agy celebrate', 'agy wait') { $r = [array]::IndexOf(@($Sheet.poses), $p); if ($r -ge 0) { $r } })
+  $AgyIdle = [array]::IndexOf(@($Sheet.poses), 'agy idle')
   # Jump to a chat in the Claude app (user, 2026-12-03: "when clicked it goes
   # straight here to claude"). The app's own session files map the chat's CLI
   # id (the card's id) to its app id; claude://claude.ai/epitaxy/<app id>
@@ -481,6 +490,10 @@ public class DeckSpring : EasingFunctionBase {
     if ($main) { $exe = $main.ExecutablePath }
     if (-not $exe) { $exe = (Get-ChildItem 'C:\Program Files\WindowsApps\Claude_*_x64__*\app\Claude.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1).FullName }
     if (-not $exe) { return $false }
+    if ([string]$a.kind -eq 'agy' -and $AgyLooks.Count) {
+      if ($a._sleeping -and $AgyIdle -ge 0) { return $AgyIdle }
+      return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
+    }
     $args2 = "--headless `"$exe`" --user-data-dir=`"$prof`""
     if ($url) { $args2 += " $url" }
     Start-Process (Join-Path $env:WINDIR 'System32\conhost.exe') -ArgumentList $args2 -WindowStyle Hidden
@@ -916,8 +929,7 @@ public class DeckSpring : EasingFunctionBase {
   function Write-PhoneView($list) {
     try {
       $rows = @($list | ForEach-Object {
-        $i = $script:CharOf[[string]$_.id]
-        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = $(if ($null -ne $i) { [int]$Looks[$i] } else { 0 }); kind = $(if ($_.kind) { [string]$_.kind } else { 'claude' }) }
+        [ordered]@{ id = [string]$_.id; label = [string]$_.label; line = (Get-StatusLine $_); status = [string]$_.status; sleeping = [bool]$_._sleeping; row = (Get-CharRow $_); kind = $(if ($_.kind) { [string]$_.kind } else { 'claude' }) }
       })
       $json = ConvertTo-Json -InputObject @{ at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); chats = $rows } -Depth 4 -Compress
       $tmp = Join-Path $Here 'phone-view.json.tmp'

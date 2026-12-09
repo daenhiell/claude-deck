@@ -642,8 +642,8 @@ function link(label, href) { const a = el("a", "", label); a.href = href; a.targ
 
 // ---- Deck view: agents-deck sheet critters, tiles fill the screen ----
 const sheet = new Image(); let meta = null;
-sheet.src = "/critters.png";
-fetch("/critters.json", { cache: "no-store" }).then(r => r.json()).then(j => { meta = j; renderDeck(); }).catch(() => {});
+// The sheet loads after its json, keyed by its row count, so a phone never pairs a new json with a cached old sheet.
+fetch("/critters.json", { cache: "no-store" }).then(r => r.json()).then(j => { meta = j; sheet.src = "/critters.png?rows=" + j.poses.length; renderDeck(); }).catch(() => {});
 let tick = 0;
 function drawFrames(force) {
   if (!meta || !sheet.complete) return;
