@@ -321,7 +321,11 @@ function applyRoute() {
   document.body.classList.toggle("deckmode", route.view === "deck");
   $("toBottom").classList.add("hide");
   $("navHome").classList.toggle("on", route.view === "home"); $("navDeck").classList.toggle("on", route.view === "deck");
-  if (route.view === "chat") { if (prev.view !== "chat" || prev.id !== route.id) openChat(); }
+  if (route.view === "chat") {
+    if (prev.view !== "chat" || prev.id !== route.id) openChat();
+    // Opened here: the PC deck stops showing it as done.
+    if (chatOf(route.id)?.status === "done") api("/api/seen", { id: route.id });
+  }
   else { clearInterval(chatTimer); chatTimer = null; }
   if (route.view === "deck") layoutDeck();
   renderLists(); drawHead();

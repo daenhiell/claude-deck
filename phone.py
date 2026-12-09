@@ -346,7 +346,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(b)
         if path == "/api/say":
             return self.say(b)
+        if path == "/api/seen":
+            return self.seen(b)
         return self.reply(404, {"error": "not found"})
+
+    def seen(self, b):
+        # A done chat opened on the phone: the deck reads this and marks it checked, as on the PC.
+        cid = str(b.get("id") or "")
+        if not ID_RE.match(cid):
+            return self.reply(400, {"error": "bad id"})
+        with lock:
+            f = os.path.join(DECK, "phone-seen.json")
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                d = d if isinstance(d, dict) else {}
+            except Exception:
+                d = {}
+            d[cid] = int(time.time() * 1000)
+            d = dict(sorted(d.items(), key=lambda kv: kv[1])[-200:])
+            write_json(f, d)
+        return self.reply(200, {"ok": True})
 
     def pair(self, b):
         with lock:

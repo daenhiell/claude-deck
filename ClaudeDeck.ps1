@@ -255,7 +255,13 @@ public class DeckSpring : EasingFunctionBase {
       $foc = Get-AppFocus
       $front = Test-ClaudeForeground
       $top = 0; foreach ($v in $foc.Values) { if ([double]$v -gt $top) { $top = [double]$v } }
+      # Chats opened on the phone page count as seen too (phone.py writes the time).
+      $seen = $null; try { $seen = Get-Content (Join-Path $Here 'phone-seen.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
       foreach ($a in $doneNow) {
+        $ps = $(if ($seen) { $seen.PSObject.Properties[[string]$a.id] })
+        if ($ps -and [double]$ps.Value -ge [double]$a._since) {
+          Set-Checked $a; $a.status = 'idle'; $a.activity = 'checked'; $a._sleeping = $false; continue
+        }
         $fa = $(if ($foc.ContainsKey([string]$a.id)) { [double]$foc[[string]$a.id] } else { 0 })
         if ($fa -gt 0 -and (($fa -ge [double]$a._since) -or ($front -and $fa -eq $top))) {
           Set-Checked $a; $a.status = 'idle'; $a.activity = 'checked'; $a._sleeping = $false
