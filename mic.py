@@ -13,11 +13,14 @@ def main():
     from faster_whisper import WhisperModel
 
     m = WhisperModel(model, device="cpu", compute_type="int8")
+    # Always Tagalog (user, 2026-12-09: "Pinoy ako"): auto-detect heard Taglish as Indonesian.
+    # The prompt is a Taglish sample, so English words stay English instead of being "Tagalogized".
+    tl = dict(language="tl", initial_prompt="Bro, ayusin mo yung Claude deck, tapos i-test mo sa phone ko. Okay, sige.")
     try:
-        segs, info = m.transcribe(wav, beam_size=1, vad_filter=True)
+        segs, info = m.transcribe(wav, beam_size=1, vad_filter=True, **tl)
         segs = list(segs)
     except Exception:
-        segs, info = m.transcribe(wav, beam_size=1)
+        segs, info = m.transcribe(wav, beam_size=1, **tl)
         segs = list(segs)
     text = " ".join(s.text.strip() for s in segs).strip()
     sys.stdout.write(json.dumps({"text": text, "lang": info.language}))
