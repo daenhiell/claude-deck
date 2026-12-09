@@ -142,9 +142,10 @@ public class DeckSpring : EasingFunctionBase {
         $m4 = [regex]::Match($txt, '"title"\s*:\s*("(?:[^"\\]|\\.)*")')
         $m5 = [regex]::Match($txt, '"isArchived"\s*:\s*(true|false)')
         $m6 = [regex]::Match($txt, '"lastActivityAt"\s*:\s*(\d+)')
+        $m8 = [regex]::Match($txt, '"createdAt"\s*:\s*(\d+)')
         $ttl = ''; if ($m4.Success) { try { $ttl = [string]($m4.Groups[1].Value | ConvertFrom-Json) } catch {} }
         $m7 = [regex]::Match($txt, '"sessionId"\s*:\s*"([^"]+)"')  # first match = top-level id (checked on all 86 files, 2026-12-07)
-        $c = @{ mtime = $f.LastWriteTimeUtc.Ticks; sid = $m7.Groups[1].Value; dir = $f.DeckDir; cli = $m1.Groups[1].Value; cli2 = $m2.Groups[1].Value; focused = $(if ($m3.Success) { [double]$m3.Groups[1].Value } else { 0 }); title = $ttl; archived = ($m5.Success -and $m5.Groups[1].Value -eq 'true'); activity = $(if ($m6.Success) { [double]$m6.Groups[1].Value } else { 0 }) }
+        $c = @{ mtime = $f.LastWriteTimeUtc.Ticks; sid = $m7.Groups[1].Value; dir = $f.DeckDir; cli = $m1.Groups[1].Value; cli2 = $m2.Groups[1].Value; focused = $(if ($m3.Success) { [double]$m3.Groups[1].Value } else { 0 }); title = $ttl; archived = ($m5.Success -and $m5.Groups[1].Value -eq 'true'); activity = $(if ($m6.Success) { [double]$m6.Groups[1].Value } else { 0 }); created = $(if ($m8.Success) { [double]$m8.Groups[1].Value } else { 0 }) }
         $script:FocusCache[$f.FullName] = $c
       }
       if ($c.cli) { $res[$c.cli] = $c.focused }
@@ -239,6 +240,19 @@ public class DeckSpring : EasingFunctionBase {
     # 2026-12-03 (user): a done chat you are already in must not stay green. It counts as
     # seen when you focused it after it finished, or when the Claude app is in front and it
     # is the chat you focused last.
+    # Every chat you open or start in the app joins the deck by itself (user, 2026-12-09): the
+    # session-deck mod stopped writing cards, so the app's own session files are the source now.
+    # A chat you closed with x comes back only after new activity in it.
+    [void](Get-AppFocus)
+    foreach ($c in @($script:FocusCache.Values)) {
+      if (-not $c.cli -or $c.archived) { continue }
+      $fresh = [Math]::Max([Math]::Max([double]$c.created, [double]$c.activity), [double]$c.focused)
+      if (($now - $fresh) -gt $SleepMs) { continue }
+      $cid = [string]$c.cli
+      if (@($list | Where-Object { [string]$_.id -eq $cid }).Count -or @($script:Extras | Where-Object { [string]$_.id -eq $cid }).Count) { continue }
+      if ($script:Hidden.ContainsKey($cid) -and [double]$script:Hidden[$cid] -ge $fresh) { continue }
+      $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cid; label = [string]$c.title }; Save-Extras
+    }
     if ($script:Extras.Count) {
       $chats = Get-AppChats
       $have = @($list | ForEach-Object { [string]$_.id })
@@ -274,7 +288,13 @@ public class DeckSpring : EasingFunctionBase {
   # The x on a tile: hide that chat until its status changes (it keeps heartbeating, so
   # deleting its card would not stick).
   function Remove-FromDeck($a) {
-    if ($a._extra) { $script:Extras = @($script:Extras | Where-Object { [string]$_.id -ne [string]$a.id }); Save-Extras; $script:Shown = ''; Update-Deck; return }
+    if ($a._extra) {
+      $script:Extras = @($script:Extras | Where-Object { [string]$_.id -ne [string]$a.id }); Save-Extras
+      # Remember when, so the auto-add above leaves it out until the chat is used again.
+      $script:Hidden[[string]$a.id] = [double][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      try { [System.IO.File]::WriteAllText($HiddenFile, ($script:Hidden | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+      $script:Shown = ''; Update-Deck; return
+    }
     try {
       $script:Hidden[[string]$a.id] = [double]$a._since
       $live = @(Get-Agents | ForEach-Object { [string]$_.id })
