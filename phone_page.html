@@ -259,7 +259,7 @@ body.deckmode #bar{display:none}
   <div id="pop" role="dialog" aria-label="Claude Deck">
     <div id="popBg"></div>
     <div id="popBody">
-      <div id="popHead"><button class="pbt main" id="popAll">Open deck</button><button class="pbt" id="popMic">Mic</button><span id="popCount"></span><button id="popX" aria-label="Close">&#215;</button></div>
+      <div id="popHead"><button class="pbt main" id="popAll">Open deck</button><button class="pbt" id="popMic">Mic</button><button class="pbt" id="popFloat">Float</button><span id="popCount"></span><button id="popX" aria-label="Close">&#215;</button></div>
       <div id="popGrid"></div><div id="popEmpty" class="hide">no chats running</div>
     </div>
   </div>
@@ -774,6 +774,91 @@ function drawHeads() {
   for (const c of list) grid.append(deckTile(c));
   drawFrames(true);
 }
+
+// ---- Float: the deck over other apps (user, 2026-12-09: "pwede ako gamit ng ibang apps").
+// A web page can't draw over other apps, but a video can: Picture-in-Picture. The deck is drawn
+// on a canvas (same tiles as the floating deck), streamed into a muted video, and that video floats.
+// The floating window only shows; tap it to come back here. shortcut: view-only, no taps inside PiP.
+const fcv = document.createElement("canvas"), fg = fcv.getContext("2d");
+const fvid = document.createElement("video");
+fvid.muted = true; fvid.playsInline = true; fvid.setAttribute("playsinline", ""); fvid.autoplay = true;
+let fTimer = null;
+function floatList() {
+  const order = { needs: 0, working: 1, done: 2, idle: 3 };
+  return [...chats].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3)).slice(0, 8);
+}
+function drawFloat() {
+  const list = floatList(), n = Math.max(1, list.length), cols = Math.min(4, n), rows = Math.ceil(n / cols);
+  const W = 6 + cols * 120 + 6, H = 30 + rows * 116 + 6;
+  if (fcv.width !== W || fcv.height !== H) { fcv.width = W; fcv.height = H; }
+  const g = fg; g.imageSmoothingEnabled = false;
+  g.fillStyle = "#0B0B0B"; g.fillRect(0, 0, W, H);
+  g.strokeStyle = "#262626"; g.lineWidth = 1; g.strokeRect(.5, .5, W - 1, H - 1);
+  const parts = []; for (const [st, w] of [["needs", "needs you"], ["working", "working"], ["done", "done"]]) { const k = list.filter(c => c.status === st).length; if (k) parts.push(k + " " + w); }
+  g.font = '600 12px "Segoe UI",system-ui,sans-serif'; g.fillStyle = "#EEEEEE"; g.textAlign = "left"; g.textBaseline = "middle";
+  g.fillText("Claude Deck", 10, 16);
+  g.font = '11px "Segoe UI",system-ui,sans-serif'; g.fillStyle = "#8D8D8D"; g.textAlign = "right";
+  g.fillText(parts.length ? parts.join(" \u00b7 ") : (list.length ? "all idle" : "no chats running"), W - 10, 16);
+  let k = 0; if (meta) meta.ticks.forEach((t, i) => { if (t <= tick) k = i; });
+  const now = Date.now();
+  list.forEach((c, i) => {
+    const x = 6 + (i % cols) * 120 + 2, y = 30 + Math.floor(i / cols) * 116 + 2, loud = c.status === "needs" || c.status === "done";
+    const fill = c.status === "needs" ? "#FF5A0A" : c.status === "done" ? "#22C55E" : "#181818";
+    g.save();
+    if (c.status === "done") { g.shadowColor = "rgba(74,222,128,.9)"; g.shadowBlur = 4 + 14 * (0.5 + 0.5 * Math.sin(now / 900 * Math.PI)); }
+    g.fillStyle = fill; g.fillRect(x, y, TW, TH); g.restore();
+    if (!loud) { g.strokeStyle = "#262626"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); }
+    if (c.status === "working") {
+      // The two comets, as on the tiles.
+      const base = (hashOf(c.id) % Math.floor(LOOP)) - ((now % PERIOD) / PERIOD) * LOOP;
+      const p = (now % PERIOD) / PERIOD, ease = (1 - Math.cos(Math.PI * p)) / 2;
+      for (const [len, op] of [[40, .18], [20, .45], [7, 1]]) {
+        const from = base + len - 7;
+        g.save(); g.globalAlpha = op; g.strokeStyle = "#EEEEEE"; g.lineWidth = 2; g.lineCap = "round";
+        if (len === 7) { g.shadowColor = "#FFFFFF"; g.shadowBlur = 10; }
+        g.setLineDash([len, HALF - len, len, HALF - len].map(v => v * 2));
+        g.lineDashOffset = (from - HALF * ease) * 2;
+        g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); g.restore();
+      }
+    }
+    if (meta && sheet.complete) {
+      const row = (Number(c.row) || 0) + (loud ? meta.darkRowOffset : 0);
+      g.globalAlpha = c.sleeping ? .85 : 1;
+      g.drawImage(sheet, k * meta.frameW, row * meta.frameH, meta.frameW, meta.frameH, x + 18, y + 10, 81, 55);
+      g.globalAlpha = 1;
+    }
+    g.textAlign = "center"; g.textBaseline = "top";
+    g.font = '600 12px "Segoe UI",system-ui,sans-serif'; g.fillStyle = loud ? "#0A0A0A" : "#EEEEEE";
+    g.fillText(cut(c.label || "chat", 16), x + TW / 2, y + 70, TW - 16);
+    g.font = (loud ? "600 " : "") + '10px "Segoe UI",system-ui,sans-serif'; g.fillStyle = loud ? "#0A0A0A" : "#8D8D8D";
+    g.fillText(cut(c.line || lineFor(c), 22), x + TW / 2, y + 88, TW - 16);
+  });
+}
+function floating() { return document.pictureInPictureElement === fvid || fvid.webkitPresentationMode === "picture-in-picture"; }
+function stopFloat() { clearInterval(fTimer); fTimer = null; }
+fvid.addEventListener("leavepictureinpicture", stopFloat);
+fvid.addEventListener("webkitpresentationmodechanged", () => { if (!floating()) stopFloat(); });
+async function startFloat() {
+  headsOpen(false);
+  drawFloat();
+  if (!fvid.srcObject) fvid.srcObject = fcv.captureStream(15);
+  clearInterval(fTimer); fTimer = setInterval(drawFloat, 66);
+  try { await fvid.play(); } catch (e) {}
+  try {
+    if (document.pictureInPictureEnabled && fvid.requestPictureInPicture) { await fvid.requestPictureInPicture(); return; }
+    if (fvid.webkitSupportsPresentationMode && fvid.webkitSupportsPresentationMode("picture-in-picture")) { fvid.webkitSetPresentationMode("picture-in-picture"); return; }
+  } catch (e) {}
+  // No PiP button for pages here: full screen, then going Home floats it (Chrome on Android).
+  try {
+    document.body.append(fvid); fvid.style.cssText = "position:fixed;inset:0;width:100%;height:100%;background:#000;z-index:60;object-fit:contain";
+    await fvid.requestFullscreen();
+    toastFloat("Now swipe Home: the deck keeps floating");
+  } catch (e) { fvid.remove(); stopFloat(); toastFloat("This browser can't float the deck. Use Chrome."); }
+}
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && fvid.isConnected && !floating()) { fvid.remove(); stopFloat(); } });
+function toastFloat(t) { peek.replaceChildren(el("b", "", "Float"), document.createTextNode(t)); peek.style.top = "70px"; peek.style.right = "10px"; peek.style.left = "auto"; peek.classList.add("on"); clearTimeout(peekTimer); peekTimer = setTimeout(hidePeek, 4500); }
+$("popFloat").onclick = startFloat;
+
 function setBadge() {
   const n = chats.filter(c => c.status === "needs").length;
   $("bBadge").textContent = n ? String(n) : "";
