@@ -555,8 +555,11 @@ public class DeckSpring : EasingFunctionBase {
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Background" Value="#1A1A1A"/>
-      <Setter Property="BorderBrush" Value="#2E2E2E"/>
+      <Setter Property="Background">
+        <Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#262626" Offset="0"/><GradientStop Color="#1A1A1A" Offset="1"/></LinearGradientBrush></Setter.Value>
+      </Setter>
+      <Setter Property="BorderBrush" Value="#333333"/>
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
       <Style.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
           <Setter Property="Background" Value="#262626"/>
@@ -565,8 +568,10 @@ public class DeckSpring : EasingFunctionBase {
       </Style.Triggers>
     </Style>
     <Style x:Key="BtnMain" TargetType="Border" BasedOn="{StaticResource Btn}">
-      <Setter Property="Background" Value="#E8E8E8"/>
-      <Setter Property="BorderBrush" Value="#E8E8E8"/>
+      <Setter Property="Background">
+        <Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#F5F5F5" Offset="0"/><GradientStop Color="#DCDCDC" Offset="1"/></LinearGradientBrush></Setter.Value>
+      </Setter>
+      <Setter Property="BorderBrush" Value="#F5F5F5"/>
       <Style.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
           <Setter Property="Background" Value="#FFFFFF"/>
@@ -672,6 +677,21 @@ public class DeckSpring : EasingFunctionBase {
   $window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
   try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Here 'logo.ico'))) } catch {}
   $tiles = $window.FindName('Tiles')
+  function Set-Press($b, [double]$to, [int]$ms) {
+    $ease = New-Object System.Windows.Media.Animation.CubicEase; $ease.EasingMode = 'EaseOut'
+    foreach ($dp in [System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty) {
+      $an = New-Object System.Windows.Media.Animation.DoubleAnimation $to, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms)))
+      $an.EasingFunction = $ease
+      $b.RenderTransform.BeginAnimation($dp, $an)
+    }
+  }
+  foreach ($bn in 'HomeLink', 'MicLink', 'CloseBox') {
+    $b = $window.FindName($bn); if (-not $b) { continue }
+    $b.RenderTransform = New-Object System.Windows.Media.ScaleTransform 1, 1
+    $b.Add_PreviewMouseLeftButtonDown({ param($s, $e) Set-Press $s 0.95 80 })
+    $b.Add_PreviewMouseLeftButtonUp({ param($s, $e) Set-Press $s 1 160 })
+    $b.Add_MouseLeave({ param($s, $e) Set-Press $s 1 160 })
+  }
   $counts = $window.FindName('Counts')
   $badge = $window.FindName('Badge')
   $badgeText = $window.FindName('BadgeText')
@@ -712,29 +732,27 @@ public class DeckSpring : EasingFunctionBase {
     $bg.Background = $(if ($needs) { $orangeBrush } elseif ($done) { $greenBrush } else { Get-Brush $TileBg })
     [void]$tile.Children.Add($bg)
 
-    # Done = green alert: the tile breathes a green glow until you open the chat (user, 2026-12-07).
-    if ($done) {
+    # Done: one green pulse the first time the deck shows it, then a calm green tile (user, 2026-12-09: "smooth").
+    if ($done -and ((-not $script:DoneSince.ContainsKey([string]$a.id)) -or
+        ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$script:DoneSince[[string]$a.id]) -lt 2500)) {
       $glow = New-Object System.Windows.Media.Effects.DropShadowEffect
-      $glow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString('#4ADE80'); $glow.ShadowDepth = 0; $glow.BlurRadius = 6; $glow.Opacity = 0.9
+      $glow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString('#4ADE80'); $glow.ShadowDepth = 0; $glow.BlurRadius = 0; $glow.Opacity = 0.95
       $bg.Effect = $glow
       $pulse = New-Object System.Windows.Media.Animation.DoubleAnimation
-      $pulse.From = 4; $pulse.To = 18; $pulse.AutoReverse = $true
-      $pulse.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(900))
-      $pulse.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+      $pulse.From = 0; $pulse.To = 20; $pulse.AutoReverse = $true
+      $pulse.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(500))
+      $pe = New-Object System.Windows.Media.Animation.SineEase; $pe.EasingMode = 'EaseInOut'; $pulse.EasingFunction = $pe
       $glow.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $pulse)
     }
 
-    # While the chat is busy two glowing comets chase each other around the border (user, 2026-12-07:
-    # "mas interesting"). Each comet is a bright head plus two fading tails that share one motion.
+    # While the chat is busy one comet with a fading tail runs round the border at an even speed
+    # (21st.dev border beam; user, 2026-12-09: smooth).
     if ($a.status -eq 'working') {
       $loop = (($TW - 2) + ($TH - 2)) * 2 / 2   # border length in stroke widths
-      $half = $loop / 2
-      $period = 2600
+      $period = 3600
       $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-      $base = ((Get-Hash ([string]$a.id)) % [int]$loop) - (($now % $period) / $period) * $loop
-      $ease = New-Object System.Windows.Media.Animation.SineEase
-      $ease.EasingMode = 'EaseInOut'
-      foreach ($part in @(@(40, 0.18), @(20, 0.45), @(7, 1.0))) {
+      $base = ((Get-Hash ([string]$a.id)) % [int]$loop) + (($now % $period) / $period) * $loop
+      foreach ($part in @(@(22, 0.15), @(11, 0.4), @(4, 1.0))) {
         $len = $part[0]
         $run = New-Object System.Windows.Shapes.Rectangle
         $run.StrokeThickness = 2

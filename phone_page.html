@@ -177,23 +177,23 @@ body.deckmode #bar{display:none}
    close = tiles fade out 120 ms, box shrinks 260 ms cubic ease-in after 90 ms, its dark square fades at 150 ms. */
 #popScrim{position:fixed;inset:0;z-index:36;display:none}
 #popScrim.on{display:block}
-#pop{position:fixed;z-index:37;width:44px;height:44px;overflow:hidden;pointer-events:none;
-  transition:width .26s cubic-bezier(.32,0,.67,0) 90ms,height .26s cubic-bezier(.32,0,.67,0) 90ms}
-#pop.on{width:var(--W);height:var(--H);pointer-events:auto;
-  transition:width .42s cubic-bezier(.22,1,.36,1),height .42s cubic-bezier(.22,1,.36,1)}
-#popBg{position:absolute;inset:0;background:#0B0B0B;border:1px solid #262626;opacity:0;transition:opacity .12s cubic-bezier(.32,0,.67,0) .15s}
-#pop.on #popBg{opacity:1;transition:opacity 1ms}
-#popBody{position:absolute;top:0;right:0;width:max-content;padding:4px 6px 6px;opacity:0;transform:translateY(-8px);visibility:hidden;
+#pop{position:fixed;z-index:37;width:var(--W,44px);height:var(--H,44px);pointer-events:none;visibility:hidden;will-change:clip-path}
+#pop.on,#pop.closing{visibility:visible}
+#pop.on{pointer-events:auto}
+#popBg{position:absolute;inset:0;background:#0B0B0B;border:1px solid #262626}
+#popBody{position:absolute;top:0;right:0;width:max-content;padding:4px 6px 6px;opacity:0;transform:translateY(-6px) scale(.98);transform-origin:top right;
   font-family:"Segoe UI",system-ui,sans-serif;color:#EEEEEE;
-  transition:opacity .12s cubic-bezier(.32,0,.67,0),transform .12s cubic-bezier(.32,0,.67,0),visibility 0s .12s}
-#pop.on #popBody{opacity:1;transform:none;visibility:visible;
-  transition:opacity .3s cubic-bezier(.22,1,.36,1) .12s,transform .34s cubic-bezier(.22,1,.36,1) .12s,visibility 0s}
+  transition:opacity .12s ease-in,transform .2s cubic-bezier(.32,.72,0,1)}
+#pop.on #popBody{opacity:1;transform:none;
+  transition:opacity .24s ease-out .08s,transform .4s cubic-bezier(.32,.72,0,1) .04s}
 #pop.left #popBody{right:auto;left:0}
 #pop.up #popBody{top:auto;bottom:0}
 #popHead{height:36px;margin:0 2px 4px 2px;display:flex;align-items:center;white-space:nowrap}
-.pbt{height:24px;padding:0 11px;border-radius:4px;border:1px solid #2E2E2E;background:#1A1A1A;color:#EEEEEE;font:600 11px "Segoe UI",system-ui,sans-serif}
-.pbt.main{background:#E8E8E8;border-color:#E8E8E8;color:#111111}
-.pbt:active{background:#262626;border-color:#3D3D3D}.pbt.main:active{background:#FFFFFF;border-color:#FFFFFF}
+.pbt{height:24px;padding:0 11px;border-radius:5px;border:1px solid #333;background:linear-gradient(#262626,#1A1A1A);color:#EEEEEE;font:600 11px "Segoe UI",system-ui,sans-serif;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.5);transition:transform .12s cubic-bezier(.32,.72,0,1),box-shadow .12s,background .12s}
+.pbt.main{background:linear-gradient(#F5F5F5,#DCDCDC);border-color:#F5F5F5;color:#111111;box-shadow:inset 0 1px 0 #FFFFFF,0 1px 2px rgba(0,0,0,.5)}
+.pbt:active{transform:translateY(1px) scale(.97);box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}
+.pbt.main:active{box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
 .pbt+.pbt{margin-left:6px}
 #popCount{margin-left:auto;padding-left:16px;color:#8D8D8D;font-size:11px}
 #popX{width:24px;height:24px;border-radius:4px;margin-left:10px;color:#9A9A9A;font-size:14px;line-height:22px;text-align:center}
@@ -202,8 +202,17 @@ body.deckmode #bar{display:none}
 #pop.left #popGrid{justify-content:start}
 .dt{position:relative;width:116px;height:112px;margin:2px;background:#181818;border:2px solid #262626;padding:0;text-align:left;color:#EEEEEE}
 .dt.needs{background:#FF5A0A;border-color:#FF5A0A}
-.dt.done{background:#22C55E;border-color:#22C55E;animation:dglow .9s linear infinite alternate}
-@keyframes dglow{from{box-shadow:0 0 4px rgba(74,222,128,.9)}to{box-shadow:0 0 18px rgba(74,222,128,.9)}}
+.dt.done{background:#22C55E;border-color:#22C55E}
+.dt.chg{animation:dfrom .16s ease-out}
+.dt.fresh{animation:dpulse 1.2s ease-out}
+.dt.chg.fresh{animation:dfrom .16s ease-out,dpulse 1.2s ease-out}
+.dt.new{animation:din .22s cubic-bezier(.32,.72,0,1)}
+@keyframes dfrom{from{background:var(--from);border-color:var(--from)}}
+@keyframes dpulse{0%{box-shadow:0 0 0 rgba(74,222,128,0)}25%{box-shadow:0 0 20px rgba(74,222,128,.95)}100%{box-shadow:0 0 0 rgba(74,222,128,0)}}
+@keyframes din{from{opacity:0;transform:scale(.94)}}
+.dt .pbt{position:absolute;left:50%;top:84px;height:20px;padding:0 10px;transform:translateX(-50%);font-size:10px}
+.dt .pbt:active{transform:translateX(-50%) translateY(1px) scale(.97)}
+@media (prefers-reduced-motion:reduce){#popBody,#pop.on #popBody{transition-duration:1ms!important;transition-delay:0s!important}.dt{animation:none!important}.dt svg{display:none}}
 .dt.sleeping{opacity:.85}
 .dt canvas{position:absolute;left:16px;top:8px;width:81px;height:55px;image-rendering:pixelated;image-rendering:crisp-edges}
 .dt .nm,.dt .ln{position:absolute;left:6px;width:100px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:normal}
@@ -699,41 +708,52 @@ function placeBubble(snap) {
 const TW = 116, TH = 112, LOOP = ((TW - 2) + (TH - 2)) * 2 / 2, HALF = LOOP / 2, PERIOD = 2600;
 function hashOf(s) { let n = 0; for (const ch of String(s)) n = (n * 31 + ch.charCodeAt(0)) % 1000003; return n; }
 function cut(t, max) { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > max ? t.slice(0, max - 1) + "…" : t; }
-// Two glowing comets chase each other round a working tile: a head and two fading tails on one motion.
+// One comet with a fading tail runs round a working tile at an even speed (border beam, 21st.dev).
+const BEAM = 3600;
 function comets(id) {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("width", TW); svg.setAttribute("height", TH);
-  const base = (hashOf(id) % Math.floor(LOOP)) - ((Date.now() % PERIOD) / PERIOD) * LOOP;
-  for (const [len, op] of [[40, .18], [20, .45], [7, 1]]) {
+  const P = LOOP * 2, base = (hashOf(id) % Math.floor(P)) + ((Date.now() % BEAM) / BEAM) * P;
+  for (const [len, op] of [[44, .15], [22, .4], [8, 1]]) {
     const r = document.createElementNS(NS, "rect");
     r.setAttribute("x", 1); r.setAttribute("y", 1); r.setAttribute("width", TW - 2); r.setAttribute("height", TH - 2);
     r.setAttribute("fill", "none"); r.setAttribute("stroke", "#EEEEEE"); r.setAttribute("stroke-width", 2);
     r.setAttribute("stroke-linecap", "round"); r.setAttribute("opacity", op);
-    // WPF dashes count in stroke widths (2 px).
-    r.setAttribute("stroke-dasharray", [len, HALF - len, len, HALF - len].map(v => v * 2).join(" "));
-    if (len === 7) r.setAttribute("class", "head");
-    const from = base + len - 7;
-    r.animate([{ strokeDashoffset: from * 2 }, { strokeDashoffset: (from - HALF) * 2 }],
-      { duration: PERIOD, iterations: Infinity, easing: "cubic-bezier(.37,0,.63,1)" });
+    r.setAttribute("stroke-dasharray", len + " " + (P - len));
+    if (len === 8) r.setAttribute("class", "head");
+    const from = -(base - len);
+    r.animate([{ strokeDashoffset: from }, { strokeDashoffset: from - P }], { duration: BEAM, iterations: Infinity, easing: "linear" });
     svg.append(r);
   }
   return svg;
 }
+const lastSeen = new Map();  // id -> status at the last draw, for the fades
+const FILL = { needs: "#FF5A0A", done: "#22C55E" };
 function deckTile(c) {
   const loud = c.status === "needs" || c.status === "done";
-  const t = el("button", "dt " + (c.status || "") + (c.sleeping ? " sleeping" : ""));
+  const prev = lastSeen.get(c.id), first = lastSeen.size === 0;
+  let cls = "dt " + (c.status || "") + (c.sleeping ? " sleeping" : "");
+  if (prev === undefined && !first) cls += " new";
+  if (prev !== undefined && prev !== c.status) cls += " chg";
+  if (c.status === "done" && prev !== "done") cls += " fresh";
+  const t = el("button", cls);
+  if (prev !== undefined && prev !== c.status) t.style.setProperty("--from", FILL[prev] || "#181818");
   if (c.status === "working") t.append(comets(c.id));
   const cv = el("canvas"); cv.width = meta ? meta.frameW : 90; cv.height = meta ? meta.frameH : 61;
   cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = loud ? "1" : "0"; cv._k = -1;
-  t.append(cv, el("div", "nm", cut(c.label || "chat", 16)), el("div", "ln", c.line || lineFor(c)));
+  t.append(cv, el("div", "nm", cut(c.label || "chat", 16)));
+  // A question can be answered here: say so on the tile.
+  if (c.status === "needs" && c.ask && c.ask.kind === "question") t.append(el("span", "pbt main", "Answer"));
+  else t.append(el("div", "ln", c.line || lineFor(c)));
   t.onclick = () => goChat(c.id);
   return t;
 }
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const GAP = 10;  // space between the logo and the deck (user, 2026-12-09: "hindi sila magdikit")
 function headsOpen(on) {
   const box = heads, body = $("popBody");
   if (on) {
-    hidePeek(); drawHeads();
+    hidePeek(); drawHeads(true);
     const left = bpos.side === "l", r = bubble.getBoundingClientRect();
     // Opens below the logo, or above it when there is more room there.
     const below = window.innerHeight - r.bottom - GAP - 10, above = r.top - GAP - 10, up = above > below;
@@ -748,6 +768,21 @@ function headsOpen(on) {
     box.style.bottom = up ? (window.innerHeight - r.top + GAP) + "px" : "auto";
     box.style.left = left ? r.left + "px" : "auto";
     box.style.right = left ? "auto" : (window.innerWidth - r.right) + "px";
+    // Closed = a 44 px square in the corner next to the logo; opening grows the clip from there.
+    const W = Math.ceil(nat.width * k), H = Math.ceil(nat.height * k), dx = Math.max(0, W - 44), dy = Math.max(0, H - 44);
+    const c0 = `inset(${up ? dy : 0}px ${left ? dx : 0}px ${up ? 0 : dy}px ${left ? 0 : dx}px round 10px)`;
+    body.style.transformOrigin = (up ? "bottom " : "top ") + (left ? "left" : "right");
+    if (!box.classList.contains("on")) {
+      // Web Animations: a CSS transition on clip-path skipped the open in Chrome.
+      box.getAnimations().forEach(a => a.cancel()); box.classList.remove("closing");
+      box._c0 = c0;
+      box.animate([{ clipPath: c0 }, { clipPath: "inset(0 round 2px)" }], { duration: still() ? 1 : 400, easing: "cubic-bezier(.32,.72,0,1)" });
+    }
+  } else if (box.classList.contains("on")) {
+    box.classList.add("closing");
+    const a = box.animate([{ clipPath: "inset(0 round 2px)" }, { clipPath: box._c0 || "inset(0 round 10px)" }],
+      { duration: still() ? 1 : 260, easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" });
+    a.onfinish = () => { box.classList.remove("closing"); a.cancel(); };
   }
   box.classList.toggle("on", on);
   $("popScrim").classList.toggle("on", on);
@@ -765,7 +800,11 @@ $("popMic").onclick = () => {
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape") headsOpen(false); });
 window.addEventListener("hashchange", () => headsOpen(false));
-function drawHeads() {
+let headsSig = "";
+function drawHeads(force) {
+  const sig = JSON.stringify(chats.map(c => [c.id, c.status, c.label, c.line, c.sleeping, c.ask && c.ask.kind]));
+  if (!force && sig === headsSig) return;
+  headsSig = sig;
   const grid = $("popGrid"); grid.replaceChildren();
   const order = { needs: 0, working: 1, done: 2, idle: 3 };
   const list = [...chats].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
@@ -776,6 +815,7 @@ function drawHeads() {
   for (const [s2, word] of [["needs", "needs you"], ["working", "working"], ["done", "done"]]) if (n(s2)) parts.push(n(s2) + " " + word);
   $("popCount").textContent = parts.length ? parts.join(" · ") : "all idle";
   for (const c of list) grid.append(deckTile(c));
+  lastSeen.clear(); for (const c of list) lastSeen.set(c.id, c.status);
   drawFrames(true);
 }
 
@@ -809,19 +849,15 @@ function drawFloat() {
     const x = 6 + (i % cols) * 120 + 2, y = 30 + Math.floor(i / cols) * 116 + 2, loud = c.status === "needs" || c.status === "done";
     const fill = c.status === "needs" ? "#FF5A0A" : c.status === "done" ? "#22C55E" : "#181818";
     g.save();
-    if (c.status === "done") { g.shadowColor = "rgba(74,222,128,.9)"; g.shadowBlur = 4 + 14 * (0.5 + 0.5 * Math.sin(now / 900 * Math.PI)); }
     g.fillStyle = fill; g.fillRect(x, y, TW, TH); g.restore();
     if (!loud) { g.strokeStyle = "#262626"; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); }
     if (c.status === "working") {
-      // The two comets, as on the tiles.
-      const base = (hashOf(c.id) % Math.floor(LOOP)) - ((now % PERIOD) / PERIOD) * LOOP;
-      const p = (now % PERIOD) / PERIOD, ease = (1 - Math.cos(Math.PI * p)) / 2;
-      for (const [len, op] of [[40, .18], [20, .45], [7, 1]]) {
-        const from = base + len - 7;
+      // The comet, as on the tiles.
+      const P = LOOP * 2, base = (hashOf(c.id) % Math.floor(P)) + ((now % BEAM) / BEAM) * P;
+      for (const [len, op] of [[44, .15], [22, .4], [8, 1]]) {
         g.save(); g.globalAlpha = op; g.strokeStyle = "#EEEEEE"; g.lineWidth = 2; g.lineCap = "round";
-        if (len === 7) { g.shadowColor = "#FFFFFF"; g.shadowBlur = 10; }
-        g.setLineDash([len, HALF - len, len, HALF - len].map(v => v * 2));
-        g.lineDashOffset = (from - HALF * ease) * 2;
+        if (len === 8) { g.shadowColor = "#FFFFFF"; g.shadowBlur = 10; }
+        g.setLineDash([len, P - len]); g.lineDashOffset = -(base - len);
         g.strokeRect(x + 1, y + 1, TW - 2, TH - 2); g.restore();
       }
     }
