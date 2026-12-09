@@ -735,10 +735,10 @@ function headsOpen(on) {
     // Natural size, then shrink the whole deck to fit the phone (the PC's Deck size does the same).
     body.style.zoom = 1; body.style.setProperty("--k", 1);
     let nat = body.getBoundingClientRect();
-    let k = Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
+    let k = 0.85 * Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
     // The header's room for the bubble depends on k, so size once more with it.
     body.style.setProperty("--k", k); nat = body.getBoundingClientRect();
-    k = Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
+    k = 0.85 * Math.min(1, (window.innerWidth - 2 * EDGE) / nat.width, (window.innerHeight - 20) / nat.height);
     body.style.zoom = k;
     const W = Math.ceil(nat.width * k), H = Math.ceil(nat.height * k);
     box.style.setProperty("--W", W + "px"); box.style.setProperty("--H", H + "px");
