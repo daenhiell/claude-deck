@@ -189,11 +189,25 @@ body.deckmode #bar{display:none}
 #pop.left #popBody{right:auto;left:0}
 #pop.up #popBody{top:auto;bottom:0}
 #popHead{height:36px;margin:0 2px 4px 2px;display:flex;align-items:center;white-space:nowrap}
-.pbt{height:24px;padding:0 11px;border-radius:5px;border:1px solid #333;background:linear-gradient(#262626,#1A1A1A);color:#EEEEEE;font:600 11px "Segoe UI",system-ui,sans-serif;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.5);transition:transform .12s cubic-bezier(.32,.72,0,1),box-shadow .12s,background .12s}
-.pbt.main{background:linear-gradient(#F5F5F5,#DCDCDC);border-color:#F5F5F5;color:#111111;box-shadow:inset 0 1px 0 #FFFFFF,0 1px 2px rgba(0,0,0,.5)}
-.pbt:active{transform:translateY(1px) scale(.97);box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}
-.pbt.main:active{box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+/* Flow Button (21st.dev, Kain Xu, MIT; user pick 2026-12-09): a pill outline; on hover or press a fill grows
+   from the centre, the pill squares off, an arrow slides in from the left and the label steps right. */
+.pbt{position:relative;overflow:hidden;display:inline-flex;align-items:center;height:24px;padding:0 13px;border-radius:12px;border:1.5px solid #3A3A3A;
+  background:transparent;color:#EDEDED;font:600 11px "Segoe UI",system-ui,sans-serif;white-space:nowrap;-webkit-tap-highlight-color:transparent;
+  transition:border-color .6s cubic-bezier(.23,1,.32,1),border-radius .6s cubic-bezier(.23,1,.32,1),color .6s cubic-bezier(.23,1,.32,1),transform .15s ease-out}
+.pbt.main{border-color:#F5F5F5}
+.pbt .tx{position:relative;z-index:1;transform:translateX(-4px);transition:transform .8s ease-out}
+.pbt .fl{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;background:#F5F5F5;opacity:0;transform:scale(1);
+  transition:transform .8s cubic-bezier(.19,1,.22,1),opacity .8s cubic-bezier(.19,1,.22,1)}
+.pbt svg{position:absolute;z-index:2;top:50%;width:10px;height:10px;margin-top:-5px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;
+  transition:left .8s cubic-bezier(.34,1.56,.64,1),right .8s cubic-bezier(.34,1.56,.64,1)}
+.pbt .a1{left:-30%}.pbt .a2{right:5px}
+.pbt.go{border-color:transparent;border-radius:4px;color:#0A0A0A}
+.pbt.go .fl{opacity:1;transform:scale(14)}
+.pbt.go .tx{transform:translateX(5px)}
+.pbt.go .a1{left:5px}.pbt.go .a2{right:-30%}
+@media (hover:hover){.pbt:hover{border-color:transparent;border-radius:4px;color:#0A0A0A}.pbt:hover .fl{opacity:1;transform:scale(14)}
+  .pbt:hover .tx{transform:translateX(5px)}.pbt:hover .a1{left:5px}.pbt:hover .a2{right:-30%}}
+.pbt:active{transform:scale(.95)}
 .pbt+.pbt{margin-left:6px}
 #popCount{margin-left:auto;padding-left:16px;color:#8D8D8D;font-size:11px}
 #popX{width:24px;height:24px;border-radius:4px;margin-left:10px;color:#9A9A9A;font-size:14px;line-height:22px;text-align:center}
@@ -211,8 +225,9 @@ body.deckmode #bar{display:none}
 @keyframes dfrom{from{background:var(--from);border-color:var(--from)}}
 @keyframes dpulse{0%{box-shadow:0 0 0 rgba(74,222,128,0)}25%{box-shadow:0 0 20px rgba(74,222,128,.95)}100%{box-shadow:0 0 0 rgba(74,222,128,0)}}
 @keyframes din{from{opacity:0;transform:scale(.94)}}
-.dt .pbt{position:absolute;left:50%;top:84px;height:20px;padding:0 10px;transform:translateX(-50%);font-size:10px}
-.dt .pbt:active{transform:translateX(-50%) translateY(1px) scale(.97)}
+.dt .pbt{position:absolute;left:50%;top:84px;height:20px;padding:0 11px;transform:translateX(-50%);font-size:10px;border-color:#0A0A0A;color:#0A0A0A}
+.dt .pbt .fl{background:#0A0A0A}.dt .pbt.go,.dt:hover .pbt{color:#FF5A0A}
+.dt .pbt:active{transform:translateX(-50%) scale(.95)}
 @media (prefers-reduced-motion:reduce){#popBody,#pop.on #popBody{transition-duration:1ms!important;transition-delay:0s!important}.dt{animation:none!important}.dt svg{display:none}}
 .dt.sleeping{opacity:.85}
 .dt canvas{position:absolute;left:16px;top:8px;width:81px;height:55px;image-rendering:pixelated;image-rendering:crisp-edges}
@@ -744,7 +759,7 @@ function deckTile(c) {
   cv.dataset.row = String(Number(c.row) || 0); cv.dataset.dark = loud ? "1" : "0"; cv._k = -1;
   t.append(cv, el("div", "nm", cut(c.label || "chat", 16)));
   // A question can be answered here: say so on the tile.
-  if (c.status === "needs" && c.ask && c.ask.kind === "question") t.append(el("span", "pbt main", "Answer"));
+  if (c.status === "needs" && c.ask && c.ask.kind === "question") t.append(flow(el("span", "pbt main", "Answer")));
   else t.append(el("div", "ln", c.line || lineFor(c)));
   t.onclick = () => goChat(c.id);
   return t;
@@ -998,4 +1013,15 @@ $("pairBtn").onclick = async () => {
 $("pin").addEventListener("keydown", e => { if (e.key === "Enter") $("pairBtn").click(); });
 refresh();
 setInterval(refresh, 2000);
+
+// Flow Button parts: arrow in, label, fill, arrow out. On touch the fill plays on press (no hover).
+function flow(b) {
+  const arrow = c => '<svg class="' + c + '" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+  const t = b.textContent; b.textContent = "";
+  b.insertAdjacentHTML("beforeend", arrow("a1") + '<span class="tx"></span><i class="fl"></i>' + arrow("a2"));
+  b.querySelector(".tx").textContent = t;
+  return b;
+}
+document.querySelectorAll("#popHead .pbt").forEach(flow);
+document.addEventListener("pointerdown", e => { const b = e.target.closest && e.target.closest(".pbt"); if (b && e.pointerType !== "mouse") { b.classList.add("go"); setTimeout(() => b.classList.remove("go"), 650); } }, true);
 </script></body></html>

@@ -712,6 +712,68 @@ public class DeckSpring : EasingFunctionBase {
     $b.Add_PreviewMouseLeftButtonUp({ param($s, $e) Set-Press $s 1 160 })
     $b.Add_MouseLeave({ param($s, $e) Set-Press $s 1 160 })
   }
+  # Flow Button (21st.dev, Kain Xu, MIT; user pick 2026-12-09), same as the phone page: a pill outline;
+  # on hover a fill grows from the centre, the pill squares off, an arrow slides in and the label steps right.
+  function New-Ease([string]$kind) {
+    switch ($kind) {
+      'exp'  { $e = New-Object System.Windows.Media.Animation.ExponentialEase; $e.Exponent = 6 }
+      'back' { $e = New-Object System.Windows.Media.Animation.BackEase; $e.Amplitude = 0.45 }
+      default { $e = New-Object System.Windows.Media.Animation.CubicEase }
+    }
+    $e.EasingMode = 'EaseOut'; return $e
+  }
+  function Start-Anim($obj, $dp, $to, [int]$ms, [string]$kind) {
+    $d = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms))
+    if ($to -is [System.Windows.Media.Color]) { $an = New-Object System.Windows.Media.Animation.ColorAnimation $to, $d }
+    else { $an = New-Object System.Windows.Media.Animation.DoubleAnimation ([double]$to), $d }
+    $an.EasingFunction = New-Ease $kind
+    $obj.BeginAnimation($dp, $an)
+  }
+  function Set-Flow($b, [bool]$on) {
+    $t = $b.Tag; if (-not $t) { return }
+    $w = [Math]::Max($b.ActualWidth, 20)
+    $r = $(if ($on) { 4 } else { 12 })
+    foreach ($dp in [System.Windows.Shapes.Rectangle]::RadiusXProperty, [System.Windows.Shapes.Rectangle]::RadiusYProperty) { Start-Anim $t.edge $dp $r 600 'cubic' }
+    foreach ($dp in [System.Windows.Media.RectangleGeometry]::RadiusXProperty, [System.Windows.Media.RectangleGeometry]::RadiusYProperty) { Start-Anim $t.clip $dp $r 600 'cubic' }
+    Start-Anim $t.edge ([System.Windows.UIElement]::OpacityProperty) $(if ($on) { 0 } else { 1 }) 600 'cubic'
+    foreach ($dp in [System.Windows.Media.ScaleTransform]::ScaleXProperty, [System.Windows.Media.ScaleTransform]::ScaleYProperty) { Start-Anim $t.dot.RenderTransform $dp $(if ($on) { $w / 5 } else { 0 }) 800 'exp' }
+    Start-Anim $t.dot ([System.Windows.UIElement]::OpacityProperty) $(if ($on) { 1 } else { 0 }) 800 'exp'
+    Start-Anim $t.content.RenderTransform ([System.Windows.Media.TranslateTransform]::XProperty) $(if ($on) { 5 } else { -4 }) 800 'cubic'
+    Start-Anim $t.a1.RenderTransform ([System.Windows.Media.TranslateTransform]::XProperty) $(if ($on) { 0 } else { -22 }) 800 'back'
+    Start-Anim $t.a2.RenderTransform ([System.Windows.Media.TranslateTransform]::XProperty) $(if ($on) { 26 } else { 0 }) 800 'back'
+    Start-Anim $t.ink ([System.Windows.Media.SolidColorBrush]::ColorProperty) $(if ($on) { $t.on } else { $t.off }) 600 'cubic'
+  }
+  function Add-Flow($b, [string]$line) {
+    $cv = [System.Windows.Media.ColorConverter]
+    $content = $b.Child; $b.Child = $null
+    $b.Background = [System.Windows.Media.Brushes]::Transparent; $b.BorderThickness = 0; $b.Padding = 0
+    $ink = New-Object System.Windows.Media.SolidColorBrush ($cv::ConvertFromString('#EEEEEE'))
+    $g = New-Object System.Windows.Controls.Grid
+    $edge = New-Object System.Windows.Shapes.Rectangle
+    $edge.Stroke = New-Object System.Windows.Media.SolidColorBrush ($cv::ConvertFromString($line)); $edge.StrokeThickness = 1.5; $edge.RadiusX = 12; $edge.RadiusY = 12
+    $dot = New-Object System.Windows.Shapes.Ellipse
+    $dot.Width = 10; $dot.Height = 10; $dot.Fill = New-Object System.Windows.Media.SolidColorBrush ($cv::ConvertFromString('#F5F5F5')); $dot.Opacity = 0
+    $dot.RenderTransformOrigin = '0.5,0.5'; $dot.RenderTransform = New-Object System.Windows.Media.ScaleTransform 0, 0
+    $content.Margin = '13,0,13,0'; $content.RenderTransform = New-Object System.Windows.Media.TranslateTransform -4, 0
+    foreach ($tb in @($content.Children)) { $tb.Foreground = $ink }
+    $arrows = foreach ($side in 'Left', 'Right') {
+      $a = New-Object System.Windows.Controls.TextBlock
+      $a.Text = [string][char]0x2192; $a.FontSize = 10; $a.Foreground = $ink; $a.VerticalAlignment = 'Center'; $a.HorizontalAlignment = $side
+      $a.Margin = $(if ($side -eq 'Left') { '5,0,0,1' } else { '0,0,5,1' })
+      $a.RenderTransform = New-Object System.Windows.Media.TranslateTransform $(if ($side -eq 'Left') { -22 } else { 0 }), 0
+      $a
+    }
+    $clip = New-Object System.Windows.Media.RectangleGeometry; $clip.RadiusX = 12; $clip.RadiusY = 12
+    $g.Clip = $clip
+    $g.Add_SizeChanged({ param($s, $e) $s.Clip.Rect = New-Object System.Windows.Rect 0, 0, $s.ActualWidth, $s.ActualHeight })
+    foreach ($c in $edge, $dot, $content, $arrows[0], $arrows[1]) { [void]$g.Children.Add($c) }
+    $b.Child = $g
+    $b.Tag = @{ edge = $edge; clip = $clip; dot = $dot; content = $content; a1 = $arrows[0]; a2 = $arrows[1]; ink = $ink; off = $cv::ConvertFromString('#EEEEEE'); on = $cv::ConvertFromString('#0A0A0A') }
+    $b.Add_MouseEnter({ param($s, $e) Set-Flow $s $true })
+    $b.Add_MouseLeave({ param($s, $e) Set-Flow $s $false })
+  }
+  Add-Flow $window.FindName('HomeLink') '#F5F5F5'
+  Add-Flow $window.FindName('MicLink') '#3A3A3A'
   $counts = $window.FindName('Counts')
   $badge = $window.FindName('Badge')
   $badgeText = $window.FindName('BadgeText')
@@ -1052,12 +1114,39 @@ public class DeckSpring : EasingFunctionBase {
   $script:EaseOut.EasingMode = 'EaseOut'; $script:EaseOut.Freeze()
   $script:EaseIn = New-Object System.Windows.Media.Animation.CubicEase
   $script:EaseIn.EasingMode = 'EaseIn'; $script:EaseIn.Freeze()
+  $box.ClipToBounds = $false
+  $script:BoxClip = New-Object System.Windows.Media.RectangleGeometry (New-Object System.Windows.Rect 0, 0, 44, 44)
+  $box.Clip = $script:BoxClip
   function Start-BoxSpring([double]$w, [double]$h, [int]$delayMs) {
     $closing = $w -le 44
-    $ms = $(if ($closing) { 260 } else { 420 })
+    $ms = $(if ($closing) { 300 } else { 460 })
     $ease = $(if ($closing) { $script:EaseIn } else { $script:EaseOut })
-    Start-Move $box ([System.Windows.FrameworkElement]::WidthProperty) $w $delayMs $ms $ease
-    Start-Move $box ([System.Windows.FrameworkElement]::HeightProperty) $h $delayMs $ms $ease
+    # Where the clip is now, kept on the box's right edge when the box changes width.
+    $cur = $script:BoxClip.Rect
+    $oldW = $box.Width
+    if (-not $closing) {
+      $box.Width = $w; $box.Height = $h
+      if ($oldW -gt 0) { $cur = New-Object System.Windows.Rect ($cur.X + $w - $oldW), $cur.Y, $cur.Width, $cur.Height }
+    }
+    $bw = $box.Width
+    $to = $(if ($closing) { New-Object System.Windows.Rect ($bw - 44), 0, 44, 44 } else { New-Object System.Windows.Rect 0, 0, $w, $h })
+    $an = New-Object System.Windows.Media.Animation.RectAnimation
+    $an.From = $cur; $an.To = $to
+    $an.Duration = New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($ms))
+    $an.BeginTime = [TimeSpan]::FromMilliseconds($delayMs)
+    $an.EasingFunction = $ease
+    [System.Windows.Media.Animation.Timeline]::SetDesiredFrameRate($an, 60)
+    $script:BoxClip.BeginAnimation([System.Windows.Media.RectangleGeometry]::RectProperty, $an)
+  }
+
+  # At XS the header shows only icons, so it is no wider than the tiles.
+  function Set-HeaderCompact([bool]$on) {
+    $v = $(if ($on) { 'Collapsed' } else { 'Visible' }); $iv = $(if ($on) { 'Visible' } else { 'Collapsed' })
+    foreach ($n in 'HomeText', 'MicText', 'Counts') { $window.FindName($n).Visibility = $v }
+    foreach ($n in 'HomeIcon', 'MicIcon') { $window.FindName($n).Visibility = $iv }
+    foreach ($n in 'HomeLink', 'MicLink') { $window.FindName($n).Tag.content.Margin = $(if ($on) { '9,0,9,0' } else { '13,0,13,0' }) }
+    $window.FindName('CloseBox').Margin = $(if ($on) { '4,0,0,0' } else { '10,0,0,0' })
+    $window.FindName('MicLink').Margin = $(if ($on) { '4,0,0,0' } else { '6,0,0,0' })
   }
 
   # Deck size (user, 2026-12-03: "make me able to customize its size"):
