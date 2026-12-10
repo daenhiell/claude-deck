@@ -1355,6 +1355,12 @@ public class DeckSpring : EasingFunctionBase {
   . (Join-Path $Here 'DeckDock.ps1')
   # Edge dock: the black pill on the left, right or bottom edge (DeckEdge.ps1).
   . (Join-Path $Here 'DeckEdge.ps1')
+  # Updates: checks the GitHub repo, one click pulls and restarts (DeckUpdate.ps1 + deck_update.py).
+  . (Join-Path $Here 'DeckUpdate.ps1')
+  # Project resume cards on Home (DeckResume.ps1).
+  . (Join-Path $Here 'DeckResume.ps1')
+  # Caption template library page (DeckTemplates.ps1).
+  . (Join-Path $Here 'DeckTemplates.ps1')
   $window.Add_Loaded({
     if ($script:Settings.edge -in @('left', 'right', 'top', 'bottom')) { Dock-Edge ([string]$script:Settings.edge) ([double]$script:Settings.edgePos) }
     elseif ($script:Settings.docked) { Dock-Deck ([double]$script:Settings.dockX) }

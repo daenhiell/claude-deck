@@ -341,10 +341,23 @@ $micLink.Add_PreviewMouseLeftButtonDown($toggleMic)
 $talkAgain.Add_PreviewMouseLeftButtonDown($toggleMic)
 $talkSend.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Send-Talk })
 $talkClose.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Hide-Talk })
-$talkBox.Add_TextChanged({ Set-TalkSendable; $talkHide.Stop() })
+# Prompts library (user, 2026-12-10): type /name in the talk box, Tab or Enter fills the saved prompt from prompts.json.
+function Get-PromptMatches([string]$typed) {
+  $f = Join-Path $Here 'prompts.json'
+  if (-not (Test-Path -LiteralPath $f)) { return @() }
+  try { $p = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { return @() }
+  $q = $typed.TrimStart('/').Trim().ToLower()
+  return @($p.PSObject.Properties | Where-Object { $_.Name.ToLower().StartsWith($q) })
+}
+$talkBox.Add_TextChanged({ Set-TalkSendable; $talkHide.Stop(); try { if ($talkBox.Text.StartsWith('/')) { $m = @(Get-PromptMatches $talkBox.Text); Set-TalkState $(if ($m.Count) { 'Tab/Enter fills: ' + (($m | ForEach-Object { '/' + $_.Name }) -join ' ') } else { 'no saved prompt like that' }) $Gray } } catch {} })
 $talkBox.Add_PreviewKeyDown({
   param($s, $e)
-  if ($e.Key -eq 'Return') { $e.Handled = $true; Send-Talk }
+  if ($e.Key -eq 'Tab' -and $talkBox.Text.StartsWith('/')) {
+    $e.Handled = $true
+    $m = @(Get-PromptMatches $talkBox.Text)
+    if ($m.Count) { $talkBox.Text = $m[0].Value; $talkBox.CaretIndex = $talkBox.Text.Length }
+  }
+  elseif ($e.Key -eq 'Return') { if ($talkBox.Text.StartsWith('/') -and @(Get-PromptMatches $talkBox.Text).Count) { $e.Handled = $true; $m = @(Get-PromptMatches $talkBox.Text); $talkBox.Text = $m[0].Value; $talkBox.CaretIndex = $talkBox.Text.Length } else { $e.Handled = $true; Send-Talk } }
   elseif ($e.Key -eq 'Escape') { $e.Handled = $true; Hide-Talk }
 })
 
@@ -815,12 +828,19 @@ function Build-Trouble {
   Add-CheckRow $t 'messages waiting' "$say (a chat takes its message when it is free)" $true
   Add-CheckRow $t 'python' $(if ($py) { $Python } else { 'not found: the mic and the phone page need it' }) $py
   Add-CheckRow $t 'microphone' "$mics found" ($mics -gt 0)
+  $upd = Get-UpdateInfo
+  Add-CheckRow $t 'update' $(if (-not $upd) { 'not checked yet' } elseif ([int]$upd.behind -gt 0) { "$([int]$upd.behind) new change(s) on GitHub: $(@($upd.subjects)[0])" } elseif ($upd.error) { [string]$upd.error } else { 'up to date' }) (-not ($upd -and $upd.error))
   Add-CheckRow $t 'phone page' $(if ($ph.on) { "on, $($ph.url)" } elseif ($ph.error) { $ph.error } else { 'off (turn it on in General)' }) (-not $ph.error)
 
   Add-Section $t 'FIXES'
   $btns = New-Object System.Windows.Controls.StackPanel
   $btns.Orientation = 'Horizontal'; $btns.Margin = '0,10,0,0'
   [void]$btns.Children.Add((New-Button 'restart deck' $true '' { param($s, $e) $e.Handled = $true; Restart-Deck }))
+  if ($upd -and [int]$upd.behind -gt 0) {
+    [void]$btns.Children.Add((New-Button 'update deck' $true '' { param($s, $e) $e.Handled = $true; Install-DeckUpdate }))
+  } else {
+    [void]$btns.Children.Add((New-Button 'check for updates' $false '' { param($s, $e) $e.Handled = $true; Start-UpdateCheck; Show-Chat 'update' 'Checking GitHub. Open Troubleshoot again in a few seconds.' }))
+  }
   [void]$btns.Children.Add((New-Button 'open deck folder' $false '' { param($s, $e) $e.Handled = $true; Start-Process explorer.exe $DeckDir }))
   [void]$btns.Children.Add((New-Button 'clear stuck answers' $false '' {
         param($s, $e) $e.Handled = $true

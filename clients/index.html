@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Client Finder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"</script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Figtree,system-ui,sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p{margin-block:0}
+button,input,select,textarea{font-family:inherit}
+@keyframes spin{to{transform:rotate(360deg)}}
+:root,[data-theme=dark]{--bg:#0b0b0b;--side:#121212;--panel:#181818;--bubble:#1e1e1e;--line:#262626;--line2:#363636;--text:#eeeeee;--mute:#8d8d8d;--faint:#5d5d5d;
+  --hover:#1e1e1e;--sel:#262626;--accent:#eeeeee;--onaccent:#121212;--seg:#eeeeee;--br:#444444;--hatch:rgba(255,255,255,.05);--raise:#1e1e1e;--card:#181818}
+[data-theme=light]{--bg:#efefef;--side:#fbfbfb;--panel:#f4f4f4;--bubble:#ffffff;--line:#e2e2e2;--line2:#cfcfcf;--text:#151515;--mute:#7b7b7b;--faint:#a8a8a8;
+  --hover:#f4f4f4;--sel:#e9e9e9;--accent:#161616;--onaccent:#f5f5f5;--seg:#151515;--br:#c9c9c9;--hatch:rgba(0,0,0,.06);--raise:#ffffff;--card:#f4f4f4}
+:root{--green:#4ade80;--amber:#fbbf24;--red:#f87171;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--bk:linear-gradient(var(--br),var(--br))}
+body{background-color:var(--bg);background-image:none}
+/* Clients tab: the client finder */
+.nav button{font-size:12px;letter-spacing:-.01em}
+body:has(.cl) #ttl{visibility:hidden}
+.cl{max-width:1100px;margin:0 auto;padding:8px 24px 40px}
+.clh{display:flex;align-items:center;gap:14px}
+.clh h2{margin:0;font-size:22px;font-weight:600;letter-spacing:-.025em}
+.cls{font-family:var(--mono);font-size:11px;color:var(--mute)}
+.clh .pri{height:34px;padding:0 16px;border:0;border-radius:999px;background:var(--text);color:var(--bg);font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.clh .pri:disabled{opacity:.6;cursor:default}
+.ldspin{width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+.cl .sub{margin:6px 0 18px;font-size:13px;color:var(--mute);max-width:70ch}
+.clerr{margin:0 0 14px;font-size:12.5px;color:var(--red)}
+.ldsrcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:18px}
+.ldsrc{padding:14px 16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card))}
+.ldsh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ldsh b{font-size:14px;font-weight:600}
+.ldst{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10.5px;color:var(--mute)}
+.ldst i{width:7px;height:7px;border-radius:50%;background:var(--faint)}.ldst.on i{background:var(--green)}
+.ldsrc p{margin:8px 0 0;font-size:12.5px;line-height:1.5;color:var(--mute)}
+.ldb{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:none;color:var(--text);font-size:12px;cursor:pointer;text-decoration:none}
+.ldb:hover:not(:disabled){background:var(--hover)}.ldb:disabled{opacity:.45;cursor:default}
+.ldsrc .ldb{margin-top:10px}
+.ldkw{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.ldkw label{font-family:var(--mono);font-size:11px;color:var(--mute)}
+.ldkw input{flex:1;max-width:520px;height:34px;box-sizing:border-box;padding:0 14px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:13px;outline:0}
+.ldkw input:focus{border-color:var(--line2)}
+.ldbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 14px;padding:10px 0;border-top:1px solid var(--line)}
+.ldf{display:flex;gap:2px}
+.ldf button{height:28px;padding:0 12px;border:0;border-radius:999px;background:none;color:var(--mute);font-size:12px;cursor:pointer}
+.ldf button:hover{background:var(--hover);color:var(--text)}.ldf button.on{background:var(--sel);color:var(--text)}
+.ldc{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--mute)}
+.ldlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+.ld{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card))}
+.ld:hover{border-color:var(--line2)}.ld.dim{opacity:.5}
+.ldh{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ldh a{font-size:14px;font-weight:600;line-height:1.35;color:var(--text);text-decoration:none}.ldh a:hover{text-decoration:underline}
+.ldv{flex:none;display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10.5px;color:var(--mute);white-space:nowrap}
+.ldv i{width:7px;height:7px;border-radius:50%}
+.ldv.v-safe i{background:var(--green)}.ldv.v-careful i{background:var(--amber)}.ldv.v-skip i{background:var(--red)}
+.ldm{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mute)}
+.ldm span:first-child{color:var(--text);font-weight:500}
+.ldt{display:flex;flex-wrap:wrap;gap:6px}
+.ldtag{padding:2px 9px;border:1px solid var(--line);border-radius:999px;font-size:11px;color:var(--mute)}.ldtag.warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,transparent)}
+.ldr{margin:0;padding-left:16px;font-size:12px;line-height:1.5;color:var(--amber)}.ld.v-skip .ldr{color:var(--red)}
+.ldok{font-size:12px;color:var(--mute)}
+.ldd{margin:0;font-size:12.5px;line-height:1.55;color:var(--mute);white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.ldd.open{display:block;-webkit-line-clamp:unset;max-height:280px;overflow:auto}
+.lda{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:4px}
+.lda select{height:28px;padding:0 8px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:12px}
+.ldnone{grid-column:1/-1;padding:40px 0;text-align:center;font-size:13px;color:var(--mute)}
+.ldfoot{margin:22px 0 0;max-width:80ch;font-size:12px;line-height:1.6;color:var(--faint)}
+/* Clients: platform logos, sections, toast */
+.lda{flex-wrap:wrap}.lda .ldb,.lda select{white-space:nowrap;flex:none}
+.lg{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:#f4f4f2;overflow:hidden}
+.lg.big{width:30px;height:30px;border-radius:7px}
+.lg img,.lg svg{display:block;width:78%;height:78%;object-fit:contain}
+.lg svg:has(rect){width:100%;height:100%}
+.ldsh{justify-content:flex-start;gap:10px}.ldsh .ldst{margin-left:auto}
+.ldh{align-items:center;gap:10px}.ldh a{flex:1;min-width:0}
+.ldtabs{display:flex;align-items:center;gap:4px;margin:0 0 10px;padding:10px 0 0;border-top:1px solid var(--line)}
+.ldtabs>button{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border:0;border-radius:999px;background:none;color:var(--mute);font-size:13px;font-weight:500;cursor:pointer}
+.ldtabs{position:relative}.ldtabs>button{position:relative;z-index:1;transition:color .25s}.ldtabs>button:hover{color:var(--text)}.ldtabs>button.on{color:var(--bg)}
+.ldpill{position:absolute;z-index:0;top:10px;left:0;height:32px;border-radius:999px;background:var(--text);transition:transform .38s cubic-bezier(.34,1.3,.5,1),width .38s cubic-bezier(.34,1.3,.5,1);pointer-events:none}
+@media (prefers-reduced-motion:reduce){.ldpill{transition:none}}
+.ldtabs>button span{font-family:var(--mono);font-size:11px;opacity:.75}
+.ldtabs .ldf{display:flex;gap:2px}
+.ldbar{display:none}
+.ldc{margin:0 0 12px;font-family:var(--mono);font-size:11px;color:var(--mute)}
+.ldgh{display:flex;align-items:center;gap:8px;margin:18px 0 10px;font-size:13px;font-weight:600}
+.ldgh span{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--mute)}
+.ldgh:first-child{margin-top:4px}
+.ldtoast{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:8px 14px;border:1px solid var(--line2);background:var(--raise);font-size:12.5px}
+.ldtoast button{border:0;background:none;color:var(--text);font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:underline}
+.ldy{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}.ldy:hover:not(:disabled){background:var(--text);opacity:.9}
+/* Clients: sort control and match score */
+.ldsort{display:inline-flex;align-items:center;gap:8px;margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--mute)}
+.ldsort select{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-family:inherit;font-size:12px;cursor:pointer}
+.ldpay{margin-left:0}.ldpay span{color:var(--mute)}.ldpay input{width:78px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:12px}
+.clh{flex-wrap:wrap}
+.ldset{display:grid;gap:14px;margin:12px 0 16px;padding:14px 16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card))}
+.ldset .ldsrcs,.ldset .ldkw{margin-bottom:0}.ldrow{display:flex;flex-wrap:wrap;align-items:center;gap:14px}.ldset .ldfoot{margin:0}
+.ldb.ic{width:28px;padding:0;font-size:15px;line-height:1}.ldb.ic.on{background:var(--sel)}
+.ldr1{font-size:12px;color:var(--amber)}.ld.v-skip .ldr1{color:var(--red)}.ldmore{display:grid;gap:8px}
+/* Interactive Hover Button, ported from Magic UI (MIT, magicui.design/docs/components/interactive-hover-button): the dot grows to fill the button, the label slides out and a second label slides in. Plain CSS, no React. */
+.ih{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 20px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--text);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;overflow:hidden}
+.ih.sm{height:28px;padding:0 14px;font-size:12px}
+.ihd{width:8px;height:8px;border-radius:50%;background:var(--text);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.ihl{display:inline-block;transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .35s}
+.ihh{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--bg);opacity:0;transform:translateX(48px);transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .35s;pointer-events:none}
+.ih:not(:disabled):hover .ihd,.ih:not(:disabled):focus-visible .ihd{transform:scale(100.8)}
+.ih:not(:disabled):hover .ihl,.ih:not(:disabled):focus-visible .ihl{transform:translateX(48px);opacity:0}
+.ih:not(:disabled):hover .ihh,.ih:not(:disabled):focus-visible .ihh{transform:none;opacity:1}
+.ih:disabled{opacity:.6;cursor:default}
+.ih:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.ihd,.ihl,.ihh{transition:none}}
+.ldv{gap:0;font-size:0;padding:0;border:0}.ldv i{width:10px;height:10px}
+.ldright{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ldright .ldsort{margin-left:0}
+.clh{margin-bottom:22px}
+.ldsrcs{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0 0 20px}
+.ldsrc{display:flex;flex-direction:column;min-height:150px}.ldsrc .ldbtns,.ldsrc>.ldb{margin-top:auto;padding-top:10px}
+@media (max-width:760px){.ldsrcs{grid-template-columns:1fr}.ldsrc{min-height:0}}
+.ldload{display:grid;justify-items:center;gap:6px;padding:34px 0 8px;text-align:center}
+.ldload b{font-size:14px;font-weight:600}.ldload>span{font-family:var(--mono);font-size:11px;color:var(--mute)}
+.ldwave{display:flex;align-items:center;gap:5px;height:34px;margin-bottom:6px}
+.ldwave i{width:5px;height:100%;border-radius:3px;background:var(--text);transform:scaleY(.25);animation:ldw 1s ease-in-out infinite}
+.ldwave i:nth-child(2){animation-delay:.12s}.ldwave i:nth-child(3){animation-delay:.24s}.ldwave i:nth-child(4){animation-delay:.36s}.ldwave i:nth-child(5){animation-delay:.48s}
+@keyframes ldw{0%,100%{transform:scaleY(.25);opacity:.45}50%{transform:scaleY(1);opacity:1}}
+.ldskel{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;width:100%;margin-top:26px}
+.ldskel>div{display:grid;gap:10px;padding:16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card));text-align:left}
+.ldskel u{display:block;height:12px;border-radius:6px;background:linear-gradient(90deg,var(--line) 25%,var(--line2) 50%,var(--line) 75%);background-size:200% 100%;animation:lds 1.4s linear infinite}
+.ldskel u:nth-child(1){width:70%;height:16px}.ldskel u:nth-child(2){width:100%}.ldskel u:nth-child(3){width:55%}
+@keyframes lds{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.ldwave i,.ldskel u{animation:none}}
+/* smooth everywhere (user request 2026-12-10) */
+html{scroll-behavior:smooth}
+.ld,.ldsrc{transition:border-color .25s ease,transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s ease,opacity .25s}
+.ld:hover,.ldsrc:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.ldb,.ldf button,.ldtabs>button,select,input,.ldtag{transition:background .2s ease,color .2s ease,border-color .2s ease,opacity .2s ease,transform .15s ease}
+.ldb:active,.ldf button:active,.ih:active{transform:scale(.96)}
+.ldlist.ldin>*{animation:ldup .45s cubic-bezier(.2,.8,.2,1) both}.ldin.ldload,.ldin.ldnone{animation:ldup .45s cubic-bezier(.2,.8,.2,1) both}
+.ldin>*:nth-child(2){animation-delay:.04s}.ldin>*:nth-child(3){animation-delay:.08s}.ldin>*:nth-child(4){animation-delay:.12s}.ldin>*:nth-child(5){animation-delay:.16s}.ldin>*:nth-child(6){animation-delay:.2s}.ldin>*:nth-child(n+7){animation-delay:.24s}
+@keyframes ldup{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.ldtoast,.ldset{animation:ldup .3s ease both}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.ld,.ldsrc,.ldb,.ldlist.ldin>*,.ldin,.ldtoast,.ldset{transition:none;animation:none}.ld:hover,.ldsrc:hover{transform:none}}
+.ld{content-visibility:auto;contain-intrinsic-size:auto 230px}
+.ldlist.ldin>*:nth-child(n+13){animation:none}
+.ldstep{display:inline-flex;align-items:center;height:28px;border:1px solid var(--line);border-radius:999px;background:var(--card);overflow:hidden}
+.ldstep:focus-within{border-color:var(--line2)}
+.ldstep input{width:58px;height:26px;padding:0;border:0!important;border-radius:0!important;background:none!important;text-align:center;-moz-appearance:textfield;appearance:textfield;outline:0}
+.ldstep input::-webkit-outer-spin-button,.ldstep input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.ldstep button{width:26px;height:26px;border:0;background:none;color:var(--mute);font-size:15px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;transition:background .2s,color .2s,transform .15s}
+.ldstep button:hover{background:var(--hover);color:var(--text)}.ldstep button:active{transform:scale(.88)}
+.ldtype{margin-right:0}
+html{overflow-y:scroll}
+.ldtabs{flex-wrap:wrap;row-gap:8px}.ldtabs .ldpay{margin-left:0}.ldc{min-height:15px}
+.ldsc{font-family:var(--mono);font-size:11px;color:var(--text);border-bottom:1px dotted var(--faint);cursor:help}
+/* Clients: connect buttons */
+.ldbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.ldbtns .ldb{margin-top:0}
+.ldst.wait i{background:var(--amber)}
+/* Clients: apply */
+.rcwait{padding:8px 10px;border:1px solid var(--line2);background:var(--bg);font-size:12px;line-height:1.5;color:var(--mute)}.rcwait b{color:var(--text)}
+/* Clients: replies */
+.rpl{display:grid;gap:8px;margin:2px 0;padding:12px;border:1px solid var(--line);background:var(--bg)}
+.rplh{display:flex;align-items:center;gap:10px;font-size:12px}.rplh b{font-weight:600}.rplh span{font-family:var(--mono);font-size:11px;color:var(--mute);margin-right:auto}
+.rplt{margin:0;max-height:160px;overflow:auto;font-size:12.5px;line-height:1.55;color:var(--text);white-space:pre-line}
+.rplwarn{padding:8px 10px;border:1px solid color-mix(in srgb,var(--amber) 45%,transparent);font-size:12px;line-height:1.5;color:var(--amber)}
+.rplwarn.v-skip{border-color:color-mix(in srgb,var(--red) 45%,transparent);color:var(--red)}
+.rplprep{font-size:12px;color:var(--mute)}.rplprep b{color:var(--text);font-weight:600}.rplprep ul{margin:4px 0 0;padding-left:16px;line-height:1.6}
+.rplsl{font-family:var(--mono);font-size:10.5px;color:var(--mute)}
+.rpl textarea{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);font:inherit;font-size:13px;line-height:1.55;outline:0;resize:vertical}
+.rpl textarea:focus{border-color:var(--line2)}
+.snips{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.snips label{display:grid;gap:4px;font-family:var(--mono);font-size:10.5px;color:var(--mute)}
+.snips textarea{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);font:inherit;font-size:12.5px;line-height:1.5;outline:0;resize:vertical}
+.snips textarea:focus{border-color:var(--line2)}
+/* Clients: reach out */
+.ldsel{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;cursor:pointer}
+.ldsel input{position:absolute;opacity:0;width:0;height:0}
+.ldsel span{width:16px;height:16px;border:1.5px solid var(--line2);border-radius:4px;background:var(--card);display:grid;place-items:center}
+.ldsel:hover span{border-color:var(--text)}
+.ldsel input:checked+span{background:var(--text);border-color:var(--text)}
+.ldsel input:checked+span::after{content:"";width:8px;height:4px;border-left:2px solid var(--bg);border-bottom:2px solid var(--bg);transform:translateY(-1px) rotate(-45deg)}
+.ldsel input:focus-visible+span{outline:2px solid var(--text);outline-offset:2px}
+.rc{display:grid;gap:14px}
+.rcnote{margin:0;font-size:12.5px;color:var(--mute);max-width:80ch}.rcnote b{color:var(--text)}
+.rcgrid{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
+@media (max-width:900px){.rcgrid{grid-template-columns:1fr}}
+.rcpanel{padding:14px 16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card));display:grid;gap:10px}
+.rcpanel h3{margin:0;font-size:13px;font-weight:600}
+.rcfields{display:grid;gap:8px}
+.rcfields label{display:grid;gap:4px;font-family:var(--mono);font-size:10.5px;color:var(--mute)}
+.rcpanel input,.rcpanel select,.rcard textarea,.rcpanel textarea{box-sizing:border-box;width:100%;padding:8px 12px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:13px;line-height:1.55;outline:0}
+.rcpanel input,.rcpanel select{height:34px;border-radius:999px;padding:0 14px}
+.rcpanel textarea,.rcard textarea{border-radius:12px;resize:vertical;min-height:120px}
+.rcpanel input:focus,.rcpanel textarea:focus,.rcard textarea:focus,.rcpanel select:focus{border-color:var(--line2)}
+.rctop{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rcchips{display:flex;flex-wrap:wrap;gap:6px}.rcchips .ldb{height:24px;padding:0 9px;font-family:var(--mono);font-size:11px}
+.rchelp{margin:0;font-size:11.5px;line-height:1.6;color:var(--faint)}.rchelp b{color:var(--mute);font-weight:500}
+.rcwarn{font-size:12px;color:var(--amber)}
+.rcbtns{display:flex;flex-wrap:wrap;gap:8px}
+.rclist{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.rcard{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--line);background:linear-gradient(180deg,var(--raise),var(--card))}
+.rchook{color:var(--text)}
+.tmwait{flex:1 1 100%;display:grid;gap:6px;margin-top:4px}
+.tmwait>div{display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.tmwait span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Bluma ports (2026-11-24, bluma.design free components, rebuilt in plain CSS/JS in the bay's own colors):
+   Toast (top notice), Hold to Confirm ([data-hold] buttons), Undo Window (bottom tray after removing agents),
+   Copy Button feedback, Status Pill (the backup chip). */
+.bt-wrap{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:9999;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
+.btoast{pointer-events:auto;display:flex;align-items:center;gap:10px;height:38px;padding:0 15px 0 15px;border-radius:999px;background:var(--text);color:var(--bg);
+  font-size:13px;font-weight:500;box-shadow:0 8px 28px rgba(0,0,0,.28);max-width:min(560px,90vw);overflow:hidden;white-space:nowrap;animation:btIn .5s cubic-bezier(.2,1.25,.4,1) both}
+.btoast>i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--green)}
+.btoast.err>i{background:var(--red)}
+.btoast>span{overflow:hidden;text-overflow:ellipsis;animation:btTxt .3s .14s both}
+.btoast .n{display:inline-block;font-weight:600;font-variant-numeric:tabular-nums;opacity:.65;animation:btRoll .3s cubic-bezier(.2,1.4,.4,1)}
+.btoast button{border:0;background:none;color:inherit;opacity:.7;font:inherit;font-weight:600;cursor:pointer;padding:0 0 0 2px}
+.btoast button:hover{opacity:1}
+.btoast.out{animation:btOut .26s ease both}
+@keyframes btIn{0%{max-width:38px;opacity:0;transform:translateY(-10px) scale(.4)}35%{max-width:38px;opacity:1;transform:none}100%{max-width:min(560px,90vw)}}
+@keyframes btTxt{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes btRoll{from{transform:translateY(90%);opacity:0}to{transform:none}}
+@keyframes btOut{to{opacity:0;transform:translateY(-8px) scale(.9)}}
+[data-hold]{position:relative;overflow:hidden;isolation:isolate;touch-action:none;user-select:none;-webkit-user-select:none}
+[data-hold]::after{content:"";position:absolute;inset:0;z-index:-1;background:var(--red);transform-origin:left center;transform:scaleX(var(--hp,0));
+  transition:transform .5s cubic-bezier(.3,1.45,.5,1)}
+[data-hold].holding::after{transition:none}
+[data-hold].inv,[data-hold].held{color:#fff!important}
+.bundo{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9998;display:flex;align-items:center;gap:10px;height:48px;padding:0 6px 0 18px;border-radius:24px;
+  background:var(--panel);color:var(--text);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.32);font-size:14px;animation:bUp .4s cubic-bezier(.2,1.3,.4,1) both}
+.bundo b{font-weight:500}.bundo .s{color:var(--mute)}
+.bundo .sec{font-size:12px;font-weight:500;color:var(--mute);font-variant-numeric:tabular-nums;min-width:8px}
+.bundo svg{width:18px;height:18px;transform:rotate(-90deg)}
+.bundo circle{fill:none;stroke-width:2.4;stroke:var(--line)}
+.bundo circle.r{stroke:var(--text);stroke-dasharray:50.27;stroke-linecap:round;animation:bRing var(--us,5s) linear both}
+.bundo button{height:36px;padding:0 16px;border-radius:18px;border:0;background:var(--accent);color:var(--onaccent);font:inherit;font-weight:600;cursor:pointer}
+.bundo.out{animation:bDown .25s ease both}
+@keyframes bUp{from{opacity:0;transform:translate(-50%,16px) scale(.92)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes bDown{to{opacity:0;transform:translate(-50%,12px)}}
+@keyframes bRing{from{stroke-dashoffset:0}to{stroke-dashoffset:50.27}}
+.bcopy-ok,.bcopy-bad{transition:color .15s}
+.bcopy-ok{color:var(--green)!important;background-image:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--green) 28%,transparent) 50%,transparent 70%)!important;
+  background-size:260% 100%!important;background-repeat:no-repeat!important;animation:bShim .8s ease both}
+.bcopy-bad{color:var(--red)!important}
+.bcopy-ok svg{width:12px;height:12px;vertical-align:-1px;animation:bPop .35s cubic-bezier(.2,1.6,.4,1)}
+@keyframes bShim{from{background-position:120% 0}to{background-position:-20% 0}}
+@keyframes bPop{from{transform:scale(.3)}to{transform:none}}
+.hchip.busy{color:var(--text)}
+.hchip .bring{width:11px;height:11px;animation:bSpin .8s linear infinite}
+.hchip .bring circle{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:20 9;stroke-linecap:round}
+.hchip.done{color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent)}
+.hchip.done svg{width:11px;height:11px;animation:bPop .35s cubic-bezier(.2,1.6,.4,1)}
+.hchip .retry{margin:0 -9px 0 4px;height:24px;padding:0 10px;border:0;border-radius:999px;background:var(--text);color:var(--bg);font:inherit;font-weight:600;cursor:pointer;animation:bPop .3s cubic-bezier(.2,1.5,.4,1)}
+@keyframes bSpin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.btoast,.btoast>span,.btoast .n,.bundo,.bcopy-ok,.hchip .retry,.hchip.done svg{animation:none!important}}
+
+/* Bluma ports, round 2 (2026-11-24): Action Button (.abusy/.adone/.afail), Quantity Stepper (.bstep), Switch + Disclosure
+   (.tg spring, input.bsw, .bdisc), Password Field (.bpw). */
+.abusy,.adone,.afail{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.abusy{opacity:.85;cursor:progress}
+.abusy .bspin{width:12px;height:12px;animation:bSpin .8s linear infinite}
+.abusy .bspin circle{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:20 9;stroke-linecap:round}
+.adone{color:var(--green)!important}
+.adone svg{width:12px;height:12px;animation:bPop .35s cubic-bezier(.2,1.6,.4,1)}
+.afail{color:var(--red)!important;animation:bNudge .35s ease}
+.abusy>span,.adone>span,.afail>span{animation:btTxt .25s both}
+@keyframes bNudge{25%,75%{transform:translateX(-3px)}50%{transform:translateX(3px)}}
+.bstep{display:inline-flex;align-items:center;height:24px;border:1px solid var(--line);border-radius:999px;background:var(--panel);overflow:hidden}
+.bstep button{width:24px;height:22px;border:0;background:none;color:var(--text);font-size:14px;line-height:1;cursor:pointer;padding:0}
+.bstep button:hover:not(:disabled){background:var(--hover)}
+.bstep button:disabled{opacity:.3;cursor:default}
+.bstep output{position:relative;display:block;width:18px;height:22px;overflow:hidden;text-align:center;font:600 12px/22px var(--sans,inherit);font-variant-numeric:tabular-nums}
+.bstep output span{position:absolute;inset:0}
+.bstep output .in-up{animation:bsInUp .32s cubic-bezier(.2,1.3,.4,1) both}.bstep output .out-up{animation:bsOutUp .25s ease both}
+.bstep output .in-dn{animation:bsInDn .32s cubic-bezier(.2,1.3,.4,1) both}.bstep output .out-dn{animation:bsOutDn .25s ease both}
+@keyframes bsInUp{from{transform:translateY(100%)}}@keyframes bsOutUp{to{transform:translateY(-100%);opacity:0}}
+@keyframes bsInDn{from{transform:translateY(-100%)}}@keyframes bsOutDn{to{transform:translateY(100%);opacity:0}}
+.bstep.bump{animation:bNudge .3s ease}
+.bstep.bcap output{width:34px}
+.tg::after{transition:transform .42s cubic-bezier(.3,1.6,.5,1),width .18s ease,background .2s}
+.tg:active::after{width:22px}.tg.on:active::after{transform:translateX(12px)}
+input.bsw{appearance:none;-webkit-appearance:none;margin:0 6px 0 0;width:40px;height:23px;border-radius:999px;background:var(--line);position:relative;vertical-align:middle;cursor:pointer;transition:background .2s}
+input.bsw::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:var(--text);transition:transform .42s cubic-bezier(.3,1.6,.5,1),width .18s ease}
+input.bsw:checked{background:var(--accent)}input.bsw:checked::after{transform:translateX(17px);background:var(--onaccent)}
+input.bsw:active::after{width:22px}input.bsw:checked:active::after{transform:translateX(12px)}
+.bdisc{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .38s cubic-bezier(.3,1.15,.5,1),opacity .25s}
+.bdisc.open{grid-template-rows:1fr;opacity:1}
+.bdisc.open.anim{animation:bOpen .38s cubic-bezier(.3,1.15,.5,1)}
+.bdisc>div{overflow:hidden;min-height:0}
+@keyframes bOpen{from{grid-template-rows:0fr;opacity:0}}
+.bswrow{display:flex;align-items:center;gap:10px}.bswrow>span:first-child{flex:1}
+.bpw{position:relative;display:inline-flex;align-items:center}
+.bpw input{padding-right:30px!important;width:100%}
+.bpw button{position:absolute;right:4px;width:24px;height:24px;border:0;background:none;color:var(--mute);cursor:pointer;display:grid;place-items:center;padding:0}
+.bpw button:hover{color:var(--text)}.bpw svg{width:15px;height:15px}
+.bpw input.peek{letter-spacing:.02em;animation:btTxt .2s}
+@media (prefers-reduced-motion:reduce){.bstep output span,.bdisc,.adone svg,.afail{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<span id="ttl"></span>
+<main id="view"></main>
+<script>
+let view="clients";
+let ldPillPos=null,ldSig="";
+function ldDoScan(){LD.scanning=true;renderMain(true);fetch("/api/leads/scan",{method:"POST"}).then(r=>r.json().catch(()=>({}))).then(()=>setTimeout(()=>loadLeads(),800))}
+function placePill(tb,animate){const on=tb&&tb.querySelector(":scope>button.on");if(!on)return;
+  let p=tb.querySelector(":scope>.ldpill");const to={x:on.offsetLeft,w:on.offsetWidth};
+  if(!p){p=document.createElement("i");p.className="ldpill";tb.prepend(p);const f=ldPillPos||to;p.style.width=f.w+"px";p.style.transform=`translateX(${f.x}px)`;p.getBoundingClientRect()}
+  if(!animate)p.style.transition="none";
+  p.style.width=to.w+"px";p.style.transform=`translateX(${to.x}px)`;if(!animate){p.getBoundingClientRect();p.style.transition=""}
+  ldPillPos=to}
+// Only what changed gets touched (the 2026-12-10 smoothness fix): the header, source boxes, search box and tab bar stay put,
+// the tab pill slides, and only the list fades out and in.
+function ldChunk(box,rest,tok){if(!rest.length||!box)return;let i=0;const step=()=>{if(tok!==ldTok||!box.isConnected)return;box.insertAdjacentHTML("beforeend",rest.slice(i,i+12).map(leadCard).join(""));i+=12;if(i<rest.length)requestAnimationFrame(step)};requestAnimationFrame(step)}
+function renderMain(){const y=scrollY,root=$("view"),tok=++ldTok,rest=ldRest,html=clientsHTML(),rest2=ldRest;ldRest=rest2;
+  const sig=[ldSec,ldType,ldSort,ldPay.mode,ldPay.target,ldPay.unk,ldF.fit,ldF.skip,LD.scanning].join("|"),listChanged=sig!==ldSig;ldSig=sig;
+  const cl=root.firstElementChild,tmp=document.createElement("div");tmp.innerHTML=html;const nc=tmp.firstElementChild;
+  const a=cl?[...cl.children]:[],b=[...nc.children],last=b.length-1;
+  const same=cl&&cl.classList.contains("cl")&&a.length===b.length&&a.every((e,i)=>i===last||e.className.split(" ")[0]===b[i].className.split(" ")[0]);
+  if(!same){root.innerHTML=html;const l=root.querySelector(".ldlist,.ldload,.ldnone");if(l)l.classList.add("ldin");placePill(root.querySelector(".ldtabs"),false);ldChunk(root.querySelector(".ldlist"),ldRest,tok);scrollTo({top:y,behavior:"instant"});return}
+  b.forEach((nw,i)=>{const old=a[i];if(old.outerHTML===nw.outerHTML&&i!==last)return;
+    if(old.classList.contains("ldtabs")){const ob=[...old.querySelectorAll(":scope>button")],nb=[...nw.querySelectorAll(":scope>button")];
+      ob.forEach((e,j)=>{if(nb[j]){e.className=nb[j].className;e.setAttribute("aria-selected",nb[j].getAttribute("aria-selected"));e.innerHTML=nb[j].innerHTML}});
+      const or=old.querySelector(".ldright"),nr=nw.querySelector(".ldright");if(or&&nr&&or.outerHTML!==nr.outerHTML)or.replaceWith(nr);
+      placePill(old,true);return}
+    if(i===last){const done=()=>{if(tok!==ldTok)return;if(listChanged)nw.classList.add("ldin");old.replaceWith(nw);ldChunk(nw.matches(".ldlist")?nw:null,rest2,tok)};
+      if(listChanged&&old.children.length){old.style.transition="opacity .12s ease";old.style.opacity="0";setTimeout(done,120)}else done();return}
+    old.replaceWith(nw)})}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const CHECK_SVG='<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.4l2.3 2.3 4.7-5"/></svg>';
+let btWrap=null,btLast=null;
+function btBye(x){if(!x||x.classList.contains("out"))return;x.classList.add("out");setTimeout(()=>x.remove(),270)}
+// toast("Saved") · toast("Could not save.",{err:1}) · toast("Removed",{undo:()=>…}). The same message again rolls a count (×2).
+function toast(msg,o={}){
+  if(!btWrap){btWrap=document.createElement("div");btWrap.className="bt-wrap";document.body.appendChild(btWrap)}
+  const ms=(o.seconds||(o.err?5:2.9))*1000,L=btLast;
+  if(L&&L.isConnected&&!L.classList.contains("out")&&L.dataset.msg===msg){
+    const n=(+L.dataset.n||1)+1,c=L.querySelector(".n");L.dataset.n=n;c.textContent="×"+n;c.style.display="";
+    c.style.animation="none";void c.offsetWidth;c.style.animation="";clearTimeout(L._t);L._t=setTimeout(()=>btBye(L),ms);return L}
+  const el=document.createElement("div");el.className="btoast"+(o.err?" err":"");el.dataset.msg=msg;el.setAttribute("role",o.err?"alert":"status");
+  el.innerHTML=`<i></i><span>${esc(msg)}</span><b class="n" style="display:none"></b>${o.undo?`<button type="button">${esc(o.undoLabel||"Undo")}</button>`:""}`;
+  if(o.undo)el.querySelector("button").onclick=()=>{btBye(el);o.undo()};
+  btWrap.appendChild(el);btLast=el;el._t=setTimeout(()=>btBye(el),ms);return el}
+function copyFx(btn,ok){if(!btn)return;if(btn._o==null)btn._o=btn.innerHTML;clearTimeout(btn._ct);btn.classList.remove("bcopy-ok","bcopy-bad");void btn.offsetWidth;
+  btn.classList.add(ok?"bcopy-ok":"bcopy-bad");btn.innerHTML=ok?CHECK_SVG+" Copied":"Failed";
+  btn._ct=setTimeout(()=>{btn.innerHTML=btn._o;btn._o=null;btn.classList.remove("bcopy-ok","bcopy-bad")},1600)}
+function copyText(text,btn,ta){const ok=()=>{copyFx(btn,true);return true},bad=()=>{copyFx(btn,false);return false};
+  return (navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject()).then(ok)
+    .catch(()=>{try{if(ta)ta.select();return document.execCommand("copy")?ok():bad()}catch(e){return bad()}})}
+const SPIN_SVG='<svg class="bspin" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5"/></svg>';
+async function actBtn(btn,fn,L={}){if(btn&&btn.classList.contains("abusy"))return false;
+  if(btn){if(btn._ao==null)btn._ao=btn.innerHTML;btn.classList.remove("adone","afail");btn.classList.add("abusy");btn.innerHTML=SPIN_SVG+"<span>"+esc(L.busy||"Saving")+"</span>";btn.disabled=true}
+  let err="";try{err=(await fn())||""}catch(e){err=e.message||"Could not save."}
+  if(typeof err!=="string")err=err===false?"Could not save.":"";
+  if(btn&&btn.isConnected){btn.disabled=false;btn.classList.remove("abusy");btn.classList.add(err?"afail":"adone");
+    btn.innerHTML=err?"<span>Retry</span>":CHECK_SVG+"<span>"+esc(L.done||"Saved")+"</span>";
+    if(err)toast(err,{err:1});
+    const b=btn;clearTimeout(b._at);b._at=setTimeout(()=>{if(b.isConnected&&b._ao!=null){b.innerHTML=b._ao;b._ao=null;b.classList.remove("adone","afail")}},err?4000:1600)}
+  else{if(btn)btn._ao=null;toast(err||L.done||"Saved",{err:!!err})}
+  return !err}
+const errOf=async r=>r.ok?"":((await r.json().catch(()=>({}))).error||"Could not save.");
+// Clients tab: the client finder. Sources on top, search words, then the leads in three sections: New (to review),
+// In progress (applied, replied, call, client) and Dropped. It never applies or messages anyone; the user does that
+// on the post's own page.
+let LD={leads:[],keywords:[],last_scan:0,err:"",scanning:false},ldF={fit:false,skip:false},ldSort=ldSortInit(),ldSec="new",ldOpen=new Set(),ldToast=null,ldToastT=0;
+const LD_ST=[["new","New"],["applied","Applied"],["replied","Replied"],["call","Call"],["client","Client"],["dropped","Dropped"]];
+const LD_VERD={safe:"Safe",careful:"Not sure yet",skip:"Not safe"};
+const LD_TYPES=[["all","All jobs"],["full time","Full time"],["part time","Part time"]];
+let ldType=localStorage.getItem("cf:ldtype")||"all";
+// platform logos on a light tile so they read on dark and light. OnlineJobs.ph's own square logo; LinkedIn and X drawn.
+const LG={olj:`<img alt="" src="data:image/png;base64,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">`,
+  linkedin:`<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="4" fill="#0a66c2"/><path fill="#fff" d="M6.1 9.7h2.6v8.2H6.1zM7.4 5.7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM10.4 9.7h2.5v1.1c.4-.7 1.3-1.3 2.6-1.3 2.7 0 3.2 1.8 3.2 4.1v4.3h-2.6v-3.8c0-.9 0-2.1-1.3-2.1s-1.5 1-1.5 2v3.9h-2.6z"/></svg>`,
+  x:`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>`};
+const LG_NAME={olj:"OnlineJobs.ph",linkedin:"LinkedIn",x:"X"};
+const lgo=(k,cls)=>`<span class="lg ${cls||""}" title="${LG_NAME[k]||k}">${LG[k]||""}</span>`;
+async function loadLeads(quiet){
+  try{LD=await (await fetch("/api/leads",{cache:"no-store"})).json()}catch(e){return}
+  if(view!=="clients")return;
+  const a=document.activeElement;
+  if(!quiet||!(a&&a.closest&&a.closest("#view")&&a.matches("input,select,textarea")))renderMain(true)}
+const ldDay=t=>{if(!t)return "";const d=t.slice(0,10),n=new Date(),p=x=>String(x).padStart(2,"0"),
+  today=n.getFullYear()+"-"+p(n.getMonth()+1)+"-"+p(n.getDate()),y=new Date(n-864e5),
+  yest=y.getFullYear()+"-"+p(y.getMonth()+1)+"-"+p(y.getDate());return d===today?"today":d===yest?"yesterday":d};
+const ldAgo=t=>{if(!t)return "never";const s=Date.now()/1000-t;return s<90?"just now":s<5400?Math.round(s/60)+" min ago":s<129600?Math.round(s/3600)+" h ago":Math.round(s/86400)+" days ago"};
+const LD_SECS=[["new","New"],["progress","In progress"],["dropped","Dropped"],["reach","Reach out"]];
+const LD_SORTS=[["match","Best match"],["new","Newest"],["pay","Highest pay"],["safe","Safest first"]];
+function ldSortInit(){try{const v=localStorage.getItem("cf:ldsort");return LD_SORTS.some(x=>x[0]===v)?v:"match"}catch(e){return "match"}}
+ldSort=ldSortInit();
+// sorts: Best match = score (see leads.py rank), Newest = post time, Highest pay = estimated USD a month (unknown pay last),
+// Safest first = Looks safe, then Careful, then Skip, each by score
+function ldSorted(a){const rk={safe:0,careful:1,skip:2},t=x=>x.posted||"",sc=x=>x.score||0;
+  return a.slice().sort((x,y)=>ldSort==="new"?t(y).localeCompare(t(x)):ldSort==="pay"?((y.pay_month==null?-1:y.pay_month)-(x.pay_month==null?-1:x.pay_month))||(sc(y)-sc(x))
+    :ldSort==="safe"?(rk[x.verdict]-rk[y.verdict])||(sc(y)-sc(x)):(sc(y)-sc(x))||t(y).localeCompare(t(x)))}
+// Pay filter: the user's target (default $1,000 a month). Around = within half of it either way, or this or more, or this or less.
+// Pay is the estimated USD a month from leads.py (_monthly); posts with unclear pay (PHP, per video) are hidden unless Unknown is on.
+const LD_PAY_MODES=[["any","Any pay"],["around","Around"],["up","This or more"],["down","This or less"]],LD_PAY_SPREAD=0.5;
+function ldPayInit(){try{const v=JSON.parse(localStorage.getItem("cf:ldpay")||"null");
+  if(v&&LD_PAY_MODES.some(m=>m[0]===v.mode))return {mode:v.mode,target:+v.target>0?+v.target:1000,unk:!!v.unk}}catch(e){}return {mode:"around",target:1000,unk:false}}
+let ldPay=ldPayInit();
+const ldPaySave=()=>{try{localStorage.setItem("cf:ldpay",JSON.stringify(ldPay))}catch(e){}};
+function ldPayOK(x){const m=x.pay_month,t=ldPay.target;if(ldPay.mode==="any")return true;if(m==null)return ldPay.unk;
+  return ldPay.mode==="up"?m>=t:ldPay.mode==="down"?m<=t:Math.abs(m-t)<=t*LD_PAY_SPREAD}
+const ldSecOf=s=>s==="new"?"new":s==="dropped"?"dropped":"progress";
+const ihb=(label,attrs,cls="")=>`<button class="ih ${cls}" ${attrs}><span class="ihd"></span><span class="ihl">${label}</span><span class="ihh">${label}<i>&#8594;</i></span></button>`;
+function loadHTML(){const w=(LD.keywords||[]).join(" · ");
+  return `<div class="ldload" role="status" aria-live="polite"><div class="ldwave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><b>Searching OnlineJobs.ph</b><span>${esc(w)}</span>
+    <div class="ldskel" aria-hidden="true">${"<div><u></u><u></u><u></u></div>".repeat(6)}</div></div>`}
+let ldGear=false;
+let ldRest=[],ldTok=0;
+function clientsHTML(){
+  ldRest=[];
+  const L=LD.leads||[],fits=x=>(x.notes||[]).some(n=>n==="AI video"||n==="UGC"||n==="Video editing");
+  const base=L.filter(x=>(!ldF.fit||fits(x))&&(ldF.skip||x.verdict!=="skip")&&ldPayOK(x)&&(ldType==="all"||x.type===ldType||x.type==="any"));
+  const inSec=k=>k==="reach"?L.filter(x=>ldSel.has(x.id)):base.filter(x=>ldSecOf(x.status)===k),shown=ldSec==="reach"?[]:ldSorted(inSec(ldSec));
+  const cnt=v=>base.filter(x=>x.verdict===v&&x.status==="new").length;
+  const src=(key,name,state,note,btn)=>`<div class="ldsrc"><div class="ldsh">${lgo(key,"big")}<b>${name}</b><span class="ldst ${state[0]}"><i></i>${state[1]}</span></div><p>${note}</p>${btn||""}</div>`;
+  const scan=LD.scanning?`<button class="ih" disabled><span class="ldspin"></span>Scanning…</button>`:ihb("Scan now",'data-ldscan="1"');
+  let list;
+  if(LD.scanning&&ldSec==="new")list=loadHTML();
+  else if(ldSec==="reach")list=reachHTML();
+  else if(!shown.length)list=`<div class="ldnone">${ldSec==="new"?(L.length?"Nothing here. Everything is sorted, or the pay filter hides the rest.":"No leads yet. Press Scan now."):ldSec==="progress"?"Nothing in progress yet. When you mark a lead as Applied, Replied, Call or Client it moves here.":"Nothing dropped."}</div>`;
+  else if(ldSec==="progress")list=LD_ST.slice(1,5).map(([k,l])=>{const g=shown.filter(x=>x.status===k);return g.length?`<h3 class="ldgh">${l} <span>${g.length}</span></h3><div class="ldlist">${g.map(leadCard).join("")}</div>`:""}).join("");
+  else{ldRest=shown.slice(16);list=`<div class="ldlist">${shown.slice(0,16).map(leadCard).join("")}</div>`}
+  const pay=`<label class="ldsort ldpay">Pay<select data-ldpaymode="1" aria-label="Pay filter">${LD_PAY_MODES.map(([k,l])=>`<option value="${k}" ${ldPay.mode===k?"selected":""}>${l}</option>`).join("")}</select><span>$</span><span class="ldstep"><button type="button" data-ldstep="-1" aria-label="Less pay" title="$100 less">&#8722;</button><input data-ldpaytarget="1" type="number" min="100" max="99900" step="100" value="${ldPay.target}" aria-label="Pay target, dollars a month"><button type="button" data-ldstep="1" aria-label="More pay" title="$100 more">+</button></span><span>/mo</span></label>`;
+  const top=`<div class="ldsrcs">
+        ${src("olj","OnlineJobs.ph",["on","Ready, no account needed"],"To apply and to see an employer's ID proof score, sign in to OnlineJobs.ph yourself in your browser.")}
+        ${socialSrc("linkedin",src)}
+        ${socialSrc("x",src)}
+      </div>
+      <div class="ldkw"><label for="ldkwin">Search words</label><input id="ldkwin" value="${esc((LD.keywords||[]).join(", "))}" placeholder="AI video, UGC ads, AI ads editor"><button class="ldb" data-ldkw="1">Save</button></div>`;
+  const types=`<span class="ldf ldtype">${LD_TYPES.map(([k,l])=>`<button class="${ldType===k?"on":""}" data-ldtype="${k}">${l}</button>`).join("")}</span>`;
+  const settings=ldGear?`<div class="ldset">
+      <div class="ldrow"><label class="ldsort" style="margin-left:0">Sort<select data-ldsort="1" aria-label="Sort leads">${LD_SORTS.map(([k,l])=>`<option value="${k}" ${ldSort===k?"selected":""}>${l}</option>`).join("")}</select></label>
+        <span class="ldf"><button class="${ldPay.unk?"on":""}" data-ldpayunk="1" title="Posts whose pay is unclear (PHP, per video, not shown)">Unknown pay (${L.filter(x=>x.pay_month==null).length})</button>
+        <button class="${ldF.fit?"on":""}" data-ldfit="1" title="Only posts about AI video or UGC">Fits our work</button>
+        <button class="${ldF.skip?"on":""}" data-ldskip="1" title="Posts with scam signs">Show skipped</button></span></div>
+      <p class="ldfoot">The scam check reads the post's own words. It cannot see the employer's ID proof score. Never pay to apply, never send ID.</p></div>`:"";
+  return `<div class="cl"><div class="clh"><h2>Clients</h2><span class="cls">${LD.scanning?"Reading OnlineJobs.ph…":"Last scan: "+ldAgo(LD.last_scan)}</span><span style="flex:1"></span><button class="ldb ic ${ldGear?"on":""}" data-ldgear="1" title="Settings" aria-label="Settings">&#9881;</button></div>
+    ${LD.err?`<div class="clerr">${esc(LD.err)}</div>`:""}
+    ${top}
+    ${settings}
+    ${ldToast?`<div class="ldtoast" role="status"><span>${esc(ldToast.text)}</span>${ldToast.id?`<button data-ldundo="1">Undo</button>`:""}</div>`:""}
+    <div class="ldtabs" role="tablist">${LD_SECS.map(([k,l])=>`<button role="tab" aria-selected="${ldSec===k}" class="${ldSec===k?"on":""}" data-ldsec="${k}">${l}<span>${inSec(k).length}</span></button>`).join("")}<span style="flex:1"></span><span class="ldright">${types}${pay}${scan}</span></div>
+    <div class="ldc">${ldSec==="new"?`${ldSel.size?ldSel.size+" picked for reach out · ":""}${shown.length} to review · ${cnt("safe")} safe · ${cnt("careful")} not sure yet`:ldSec==="reach"?`${ldSel.size} picked for reach out`:`${shown.length} here`}</div>
+    ${list}</div>`}
+// Reach out: pick posts with the checkboxes, write one template with placeholders, and Client Finder fills a message for each
+// post. Client Finder never sends anything: you copy the message and paste it on the post's own page.
+let ldSel=ldSelInit(),ldBuf=null,ldDeepBusy=new Set(),ldDelArm=0,ldApplying=new Set();
+function ldSelInit(){try{return new Set(JSON.parse(localStorage.getItem("cf:ldsel")||"[]"))}catch(e){return new Set()}}
+function ldSelSave(){try{localStorage.setItem("cf:ldsel",JSON.stringify([...ldSel]))}catch(e){}}
+const ldTplCur=()=>{const T=LD.templates||[];return T.find(t=>t.id===LD.tpl_active)||T[0]||{id:"",name:"",body:""}};
+const ldNiche=x=>(x.notes||[]).includes("Beauty")?"beauty and skincare":"e-commerce";
+// fill a template for one post. A line whose placeholder has no value is dropped, so empty details leave no gaps.
+function ldFill(body,x){
+  const P=LD.profile||{},V={opener:x.apply_with||"",role:(x.title||"").replace(/\s*[–—-]\s*(full[- ]time|part[- ]time).*$/i,"").trim().slice(0,90),
+    platform:LG_NAME[x.source]||x.source||"",niche:ldNiche(x),portfolio:P.portfolio||"",rate:P.rate||"",name:P.name||"",agency:P.agency||""};
+  const out=String(body||"").split("\n").filter(l=>![...l.matchAll(/\{(\w+)\}/g)].some(m=>m[1] in V&&!V[m[1]])).map(l=>l.replace(/\{(\w+)\}/g,(a,k)=>k in V?V[k]:a));
+  return out.join("\n").replace(/\n{3,}/g,"\n\n").trim()}
+const ldCurPost=x=>x.draft!=null?x.draft:ldFill((ldBuf||ldTplCur()).body,x);
+function reachHTML(){
+  const L=(LD.leads||[]).filter(x=>ldSel.has(x.id)),T=LD.templates||[],cur=ldBuf||ldTplCur(),P=LD.profile||{},PH=LD.placeholders||[];
+  const unknown=[...new Set([...String(cur.body||"").matchAll(/\{(\w+)\}/g)].map(m=>m[1]).filter(k=>!PH.includes(k)))];
+  const missing=!P.name||!P.portfolio;
+  ldDeepFill();
+  return `<div class="rc"><p class="rcnote"><b>Auto-apply:</b> press Approve auto-apply on a post and Claude applies for you with exactly the message you see, in your own signed-in browser, up to 10 a day (${(LD.leads||[]).filter(x=>x.auto&&x.auto.state==="queued").length} queued). Only posts that look safe. Otherwise Client Finder never sends anything. Pick posts with the checkboxes, write your message once, then <b>copy</b> each one and paste it on the post's own page.</p>
+    <div class="rcgrid"><div class="rcpanel"><h3>Your details</h3>
+      <div class="rcfields">${[["name","Your name"],["agency","Agency name"],["portfolio","Portfolio link"],["rate","Your rate, like $12/hour"],["availability","Free for a call, like Mon to Fri 9am to 5pm PH time"]].map(([k,l])=>`<label>${l}<input data-prof="${k}" value="${esc(P[k]||"")}"></label>`).join("")}</div>
+      ${missing?`<div class="rcwarn">Add your name and portfolio link: lines that need them are left out until you do.</div>`:""}</div>
+    <div class="rcpanel"><h3>Message</h3>
+      <div class="rctop"><select data-tplpick="1" aria-label="Template">${T.map(t=>`<option value="${esc(t.id)}" ${t.id===cur.id?"selected":""}>${esc(t.name)}</option>`).join("")}</select>
+        <input data-tplname="1" value="${esc(cur.name)}" aria-label="Template name"></div>
+      <textarea data-tplbody="1" rows="10" aria-label="What to say">${esc(cur.body)}</textarea>
+      <div class="rcchips">${PH.map(k=>`<button class="ldb" data-tplchip="${k}" title="Insert {${k}}">{${k}}</button>`).join("")}</div>
+      <p class="rchelp"><b>{role}</b> the job title · <b>{platform}</b> where it was posted · <b>{niche}</b> beauty or e-commerce · <b>{opener}</b> the word the post says to start with</p>
+      ${unknown.length?`<div class="rcwarn">Unknown placeholder: ${unknown.map(k=>"{"+esc(k)+"}").join(", ")}. It will stay as written.</div>`:""}
+      <div class="rcbtns"><button class="ldb ldy" data-tplsave="1">Save template</button><button class="ldb" data-tplnew="1">Save as new</button>${T.length>1?`<button class="ldb" data-tpldel="1">${ldDelArm>Date.now()?"Click again to delete":"Delete"}</button>`:""}</div></div></div>
+    ${snipHTML()}
+    <h3 class="ldgh">Posts to reach out <span>${L.length}</span></h3>
+    ${L.length?`<div class="rclist">${L.map(reachCard).join("")}</div>`:`<div class="ldnone">No posts picked yet. Tick the box on a lead in New, then come back here.</div>`}</div>`}
+function reachCard(x){
+  const waiting=ldApplying.has(x.id),edited=x.draft!=null,asks=(x.asks||[]).length?`<span>Asks for: ${esc(x.asks.join(", "))}</span>`:"";
+  return `<div class="rcard"><div class="ldh">${lgo(x.source)}<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a><button class="ldb" data-ldremove="${esc(x.id)}" title="Take out of this list">Remove</button></div>
+    <div class="ldm"><span>${esc(x.pay||"Pay not shown")}</span>${x.apply_with?`<span class="rchook">Start with: “${esc(x.apply_with)}” (added at the top)</span>`:(x.deep?"":"<span>Reading the full post…</span>")}${asks}${edited?`<span>Edited by you</span>`:""}</div>
+    <textarea data-lddraft="${esc(x.id)}" data-edited="${edited?1:0}" rows="9" aria-label="Message for ${esc(x.title)}">${esc(ldCurPost(x))}</textarea>
+    ${waiting?`<div class="rcwait"><b>Message copied.</b> The post's page opened in a new tab. Paste it there (Ctrl+V), read it once more and send it yourself. Then come back and tell me.</div>`:""}
+    <div class="lda">${waiting
+      ?`<button class="ldb ldy" data-ldsent="${esc(x.id)}">I sent it</button><button class="ldb" data-ldwaitx="${esc(x.id)}">Not yet</button><button class="ldb" data-ldcopy="${esc(x.id)}">Copy again</button>`
+      :`<button class="ldb ldy" data-ldapply="${esc(x.id)}" title="Copies the message and opens the post. You paste it and press send there.">Apply</button><button class="ldb" data-ldcopy="${esc(x.id)}">Copy message</button>${autoBtn(x)}<a class="ldb" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Open post</a>`}${edited?`<button class="ldb" data-ldreset="${esc(x.id)}">Reset to template</button>`:""}<span style="flex:1"></span>${waiting?"":`<button class="ldb" data-ldsent="${esc(x.id)}" title="I already sent it myself">I sent it</button>`}</div></div>`}
+// Auto-apply: you approve a post and its exact message; Claude applies in your signed-in browser and reports back here.
+function autoBtn(x){const a=x.auto,id=esc(x.id);
+  if(!a)return x.verdict==="safe"?ihb("Approve auto-apply",`data-ldauto="${id}" data-on="1" title="Claude applies for you with exactly this message"`,"sm"):"";
+  const L={queued:"Queued for auto-apply",applied:"Applied automatically",failed:"Auto-apply failed",needs_you:"Needs you"}[a.state]||a.state;
+  return `<span class="ldtag ${a.state==="applied"?"":"warn"}" title="${esc(a.note||"")}">${esc(L+(a.note&&a.state!=="applied"?": "+a.note:""))}</span>`
+    +(a.state==="applied"?"":`<button class="ldb" data-ldauto="${id}" data-on="0">${a.state==="queued"?"Cancel":"Reset"}</button>`)}
+$("view").addEventListener("click",ev=>{const t=ev.target.closest("[data-ldauto]");if(!t||view!=="clients")return;ev.preventDefault();
+  const id=t.dataset.ldauto,ta=document.querySelector(`[data-lddraft="${CSS.escape(id)}"]`);
+  actBtn(t,async()=>{const r=await ldPost("/api/leads/auto",{id,on:t.dataset.on==="1",text:ta?ta.value:""});if(!r.ok)return errOf(r);await loadLeads()},{done:"Saved"})});
+// read the full post for picked leads that were only skimmed, so "start with" and "asks for" are right
+function ldDeepFill(){(LD.leads||[]).filter(x=>ldSel.has(x.id)&&!x.deep&&!ldDeepBusy.has(x.id)).forEach(x=>{ldDeepBusy.add(x.id);
+  fetch("/api/leads/refresh?id="+encodeURIComponent(x.id),{method:"POST"}).then(()=>loadLeads(true)).catch(()=>{}).finally(()=>setTimeout(()=>ldDeepBusy.delete(x.id),20000))})}
+const ldPost=(url,body)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+function ldTplSave(newOne){
+  const body=document.querySelector("[data-tplbody]"),name=document.querySelector("[data-tplname]");if(!body)return;
+  let T=(LD.templates||[]).map(t=>({...t})),cur=ldBuf||ldTplCur(),id=cur.id;
+  if(newOne){id="t"+Date.now().toString(36);T.push({id,name:(name.value||"New template").trim().slice(0,50)+(name.value===cur.name?" copy":""),body:body.value})}
+  else T=T.map(t=>t.id===id?{...t,name:name.value.trim().slice(0,50)||t.name,body:body.value}:t);
+  LD.templates=T;LD.tpl_active=id;ldBuf=null;
+  return actBtn(document.querySelector(newOne?"[data-tplnew]":"[data-tplsave]"),async()=>{const r=await ldPost("/api/leads/templates",{templates:T,active:id});
+    if(!r.ok)return errOf(r);renderMain(true)},{done:newOne?"Saved as new":"Template saved"})}
+function ldRefillDrafts(){document.querySelectorAll("[data-lddraft][data-edited='0']").forEach(t=>{const x=(LD.leads||[]).find(l=>l.id===t.dataset.lddraft);if(x)t.value=ldCurPost(x)})}
+$("view").addEventListener("click",ev=>{const t=ev.target.closest("[data-tplchip],[data-tplsave],[data-tplnew],[data-tpldel],[data-ldcopy],[data-ldreset],[data-ldremove],[data-ldsent],[data-ldapply],[data-ldwaitx],[data-ldquick]");if(!t||view!=="clients")return;
+  ev.preventDefault();const d=t.dataset;
+  if(d.tplchip){const ta=document.querySelector("[data-tplbody]"),a=ta.selectionStart,b=ta.selectionEnd,ins="{"+d.tplchip+"}";
+    ta.setRangeText(ins,a,b,"end");ta.focus();ta.dispatchEvent(new Event("input",{bubbles:true}))}
+  else if(d.tplsave)ldTplSave(false);
+  else if(d.tplnew)ldTplSave(true);
+  else if(d.tpldel){if(ldDelArm>Date.now()){const T=(LD.templates||[]).filter(x=>x.id!==ldTplCur().id);LD.templates=T;LD.tpl_active=T[0].id;ldBuf=null;ldDelArm=0;
+      ldPost("/api/leads/templates",{templates:T,active:T[0].id}).then(()=>renderMain(true))}else{ldDelArm=Date.now()+3000;renderMain(true);setTimeout(()=>{if(view==="clients"&&ldSec==="reach")renderMain(true)},3100)}}
+  else if(d.ldcopy){const ta=document.querySelector(`[data-lddraft="${CSS.escape(d.ldcopy)}"]`);if(!ta)return;copyText(ta.value,t,ta)}
+  else if(d.ldreset){const x=(LD.leads||[]).find(l=>l.id===d.ldreset);if(x){delete x.draft;ldPost("/api/leads/draft",{id:x.id,text:""});renderMain(true)}}
+  else if(d.ldremove){ldSel.delete(d.ldremove);ldSelSave();renderMain(true)}
+  else if(d.ldquick){const x=(LD.leads||[]).find(l=>l.id===d.ldquick);if(!x)return;
+    // Semi-auto: copies the ready message and opens the post. Nothing is sent; you paste and press send there.
+    window.open(x.url,"_blank","noopener,noreferrer");
+    copyText(ldCurPost(x),null,null).then(ok=>toast(ok?"Message copied. Paste it in the post and send it yourself, then press I applied.":"Could not copy. Open Reach out to copy it by hand.",{err:!ok}))}
+  else if(d.ldapply){const ta=document.querySelector(`[data-lddraft="${CSS.escape(d.ldapply)}"]`),x=(LD.leads||[]).find(l=>l.id===d.ldapply);if(!ta||!x)return;
+    // Client Finder does not send anything: it copies the message and opens the post, and the person pastes and presses send there
+    window.open(x.url,"_blank","noopener,noreferrer");ldApplying.add(d.ldapply);
+    const text=ta.value,after=()=>renderMain(true);
+    copyText(text,null,ta).then(ok=>{toast(ok?"Message copied: paste it in the post":"Could not copy: select the text and copy it",{err:!ok});after()})}
+  else if(d.ldwaitx){ldApplying.delete(d.ldwaitx);renderMain(true)}
+  else if(d.ldsent){ldApplying.delete(d.ldsent);ldSel.delete(d.ldsent);ldSelSave();ldSet(d.ldsent,"applied","Moved to In progress (Applied).")}},true);
+$("view").addEventListener("change",ev=>{
+  const c=ev.target.closest("[data-ldsel]");
+  if(c){c.checked?ldSel.add(c.dataset.ldsel):ldSel.delete(c.dataset.ldsel);ldSelSave();
+    const tab=document.querySelector('[data-ldsec="reach"] span');if(tab)tab.textContent=[...ldSel].filter(i=>(LD.leads||[]).some(l=>l.id===i)).length;ldDeepFill();return}
+  const pk=ev.target.closest("[data-tplpick]");
+  if(pk){LD.tpl_active=pk.value;ldBuf=null;ldPost("/api/leads/templates",{templates:LD.templates,active:pk.value});renderMain(true);return}
+  const pf=ev.target.closest("[data-prof]");
+  if(pf){LD.profile={...(LD.profile||{}),[pf.dataset.prof]:pf.value.trim()};ldPost("/api/leads/profile",{profile:LD.profile});ldRefillDrafts();return}
+  const dr=ev.target.closest("[data-lddraft]");
+  if(dr){const x=(LD.leads||[]).find(l=>l.id===dr.dataset.lddraft);if(!x)return;
+    if(dr.value.trim()===ldFill((ldBuf||ldTplCur()).body,x)){delete x.draft;dr.dataset.edited="0";ldPost("/api/leads/draft",{id:x.id,text:""})}
+    else{x.draft=dr.value;dr.dataset.edited="1";ldPost("/api/leads/draft",{id:x.id,text:dr.value})}}});
+$("view").addEventListener("input",ev=>{
+  const tb=ev.target.closest("[data-tplbody],[data-tplname]");if(!tb)return;
+  const cur=ldTplCur();ldBuf=ldBuf||{...cur};
+  if(tb.matches("[data-tplbody]")){ldBuf.body=tb.value;ldRefillDrafts()}else ldBuf.name=tb.value});
+// LinkedIn and X: Connect opens the platform's own sign-in page in a new tab. The user signs in there and comes back to
+// press "I'm signed in". Client Finder can't see the account or check the sign-in, and never stores a password or cookies.
+let ldConn={};
+const SOC={linkedin:{name:"LinkedIn",login:"https://www.linkedin.com/login",
+    search:q=>"https://www.linkedin.com/jobs/search/?keywords="+encodeURIComponent(q.map(w=>'"'+w+'"').join(" OR "))+"&f_WT=2&sortBy=DD"},
+  x:{name:"X",login:"https://x.com/i/flow/login",
+    search:q=>"https://x.com/search?q="+encodeURIComponent("("+q.map(w=>'"'+w+'"').join(" OR ")+') (hiring OR "we\'re hiring" OR "looking for")')+"&f=live"}};
+function socialSrc(k,src){const S=SOC[k],on=!!(LD.sources&&LD.sources[k]),wait=ldConn[k]==="waiting";
+  const state=on?["on","Signed in by you"]:wait?["wait","Waiting for you"]:["off","Not connected"];
+  const note=on?"You signed in to "+S.name+" yourself. Client Finder can't see your account and never stores your password or cookies. Open the search to browse hiring posts; reading them for you comes next."
+    :wait?"The "+S.name+" sign-in page opened in a new tab. Sign in there, then come back here and press I'm signed in."
+    :"Opens "+S.name+"'s own sign-in page in a new tab. You sign in yourself; Client Finder never sees your password or cookies.";
+  const btn=on?`<div class="ldbtns"><a class="ldb ldy" href="${esc(S.search(LD.keywords||[]))}" target="_blank" rel="noopener noreferrer">Open search</a><button class="ldb" data-ldconn="${k}" data-to="off">Disconnect</button></div>`
+    :wait?`<div class="ldbtns"><button class="ldb ldy" data-ldconn="${k}" data-to="on">I'm signed in</button><button class="ldb" data-ldconn="${k}" data-to="cancel">Cancel</button></div>`
+    :`<div class="ldbtns"><button class="ldb ldy" data-ldconn="${k}" data-to="open">Connect</button></div>`;
+  return src(k,S.name,state,note,btn)}
+function ldConnect(k,to){
+  if(to==="open"){ldConn[k]="waiting";window.open(SOC[k].login,"_blank","noopener,noreferrer");renderMain(true)}
+  else if(to==="cancel"){delete ldConn[k];renderMain(true)}
+  else{delete ldConn[k];fetch("/api/leads/source?name="+k+"&on="+(to==="on"?1:0),{method:"POST"}).then(()=>loadLeads())}}
+// Replies: when an employer writes back, paste it in. Client Finder can't see the inbox, so this is how it learns. It then reads
+// what they asked for, checks the reply for scam signs, and writes a suggested answer from your own wording (Reach out tab).
+let ldRepOpen=new Set();
+const RI_LABEL={price:"Asks your rate",test:"Wants a test",call:"Wants a call",portfolio:"Asks for your work",details:"Wants more details",offer:"Offer",decline:"Said no",general:"General reply"};
+const SNIP_LABEL={offer:"They offer you the job",details:"They want more details",portfolio:"They ask for your work",price:"They ask your rate",test:"They ask for a test",call:"They want a call",decline:"They say no",general:"Anything else"};
+const CALL_PREP=["Who decides, and what is the budget?","How many ads a month, in which formats?","Which platforms: Meta, TikTok?","Turnaround and how many revisions?","Is the test paid, how much, and how is it paid?","Get the agreement in writing before you start."];
+const ldSnip=()=>LD.reply_snippets||{};
+function ldFillSoft(t,x){const P=LD.profile||{},V={niche:ldNiche(x),portfolio:P.portfolio,rate:P.rate,name:P.name,agency:P.agency,availability:P.availability,role:x.title},
+  L={portfolio:"your portfolio link",rate:"your rate",name:"your name",agency:"your agency",availability:"when you are free"};
+  return String(t||"").replace(/\{(\w+)\}/g,(a,k)=>k in V?(V[k]||"["+(L[k]||k)+"]"):a)}
+function ldReplyFill(intents,x){
+  const S=ldSnip(),P=LD.profile||{},order=intents.includes("decline")?["decline"]:["offer","details","portfolio","price","test","call"].filter(k=>intents.includes(k));
+  return "Hi!\n\n"+(order.length?order:["general"]).map(k=>ldFillSoft(S[k],x)).join("\n\n")+"\n\n"+(P.name||"[your name]")}
+function replyBlock(x){
+  const R=x.replies||[],open=ldRepOpen.has(x.id),id=esc(x.id);let h="";
+  if(R.length){
+    const last=R[R.length-1],info=x.reply_info||{intents:["general"],safety:{verdict:"safe",reasons:[]}},sf=info.safety||{verdict:"safe",reasons:[]};
+    const draft=x.reply_draft!=null?x.reply_draft:ldReplyFill(info.intents,x),declined=info.intents.includes("decline"),offered=info.intents.includes("offer");
+    h+=`<div class="rpl"><div class="rplh"><b>Their reply${R.length>1?" ("+R.length+")":""}</b><span>${esc(ldAgo(last.t))}</span><button class="ldb" data-lrundo="${id}" title="Remove the last reply you added">Remove</button></div>
+      <p class="rplt">${esc(last.text)}</p>
+      <div class="ldt">${info.intents.map(i=>`<span class="ldtag">${esc(RI_LABEL[i]||i)}</span>`).join("")}</div>
+      ${sf.reasons.length?`<div class="rplwarn v-${sf.verdict}"><b>${sf.verdict==="skip"?"Don't continue.":"Be careful."}</b> ${esc(sf.reasons.join(", ").replace(/^./,c=>c.toUpperCase()))}. Never send money, ID or bank details, and keep talking on the platform.</div>`:""}
+      ${info.intents.includes("call")?`<div class="rplprep"><b>Before the call</b><ul>${CALL_PREP.map(q=>`<li>${esc(q)}</li>`).join("")}</ul></div>`:""}
+      <label class="rplsl">Suggested reply, edit it before you copy</label>
+      <textarea data-lrdraft="${id}" rows="7" aria-label="Your reply">${esc(draft)}</textarea>
+      <div class="lda"><button class="ldb ldy" data-lrcopy="${id}">Copy reply</button><a class="ldb" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Open post</a>${x.reply_draft!=null?`<button class="ldb" data-lrreset="${id}">Reset</button>`:""}<span style="flex:1"></span>${declined||sf.verdict==="skip"?`<button class="ldb" data-ldmark="${id}" data-to="dropped">Move to Dropped</button>`:offered?`<button class="ldb ldy" data-ldmark="${id}" data-to="client">Mark as Client</button>`:""}</div></div>`}
+  h+=open?`<div class="rpl"><label class="rplsl">Paste what they wrote</label><textarea data-lrnew="${id}" rows="5" placeholder="Paste their message here"></textarea><div class="lda"><button class="ldb ldy" data-lrsave="${id}">Save reply</button><button class="ldb" data-lrcancel="${id}">Cancel</button></div></div>`
+    :`<div class="lda"><button class="ldb ${R.length?"":"ldy"}" data-lradd="${id}">${R.length?"Add another reply":"They replied"}</button></div>`;
+  return h}
+function snipHTML(){const S=ldSnip();
+  return `<div class="rcpanel"><h3>Reply wording</h3><p class="rchelp">When an employer replies, Client Finder picks the pieces that match what they asked and joins them into one answer. Placeholders: {rate} {portfolio} {availability} {niche} {name}. Anything missing shows in [brackets] so you notice.</p>
+    <div class="snips">${Object.keys(SNIP_LABEL).map(k=>`<label>${SNIP_LABEL[k]}<textarea data-snip="${k}" rows="3">${esc(S[k]||"")}</textarea></label>`).join("")}</div></div>`}
+$("view").addEventListener("click",ev=>{const t=ev.target.closest("[data-lradd],[data-lrsave],[data-lrcancel],[data-lrcopy],[data-lrreset],[data-lrundo]");if(!t||view!=="clients")return;
+  ev.preventDefault();const d=t.dataset;
+  if(d.lradd){ldRepOpen.add(d.lradd);renderMain(true);const ta=document.querySelector(`[data-lrnew="${CSS.escape(d.lradd)}"]`);if(ta)ta.focus()}
+  else if(d.lrcancel){ldRepOpen.delete(d.lrcancel);renderMain(true)}
+  else if(d.lrsave){const ta=document.querySelector(`[data-lrnew="${CSS.escape(d.lrsave)}"]`),text=(ta&&ta.value||"").trim();if(!text)return;
+    actBtn(t,async()=>{const r=await ldPost("/api/leads/reply",{id:d.lrsave,text});if(!r.ok)return errOf(r);ldRepOpen.delete(d.lrsave);await loadLeads()},{done:"Reply saved"})}
+  else if(d.lrundo){ldPost("/api/leads/reply",{id:d.lrundo,undo:true}).then(()=>loadLeads())}
+  else if(d.lrreset){const x=(LD.leads||[]).find(l=>l.id===d.lrreset);if(x){delete x.reply_draft;ldPost("/api/leads/replydraft",{id:x.id,text:""});renderMain(true)}}
+  else if(d.lrcopy){const ta=document.querySelector(`[data-lrdraft="${CSS.escape(d.lrcopy)}"]`);if(!ta)return;copyText(ta.value,t,ta)}},true);
+$("view").addEventListener("change",ev=>{
+  const dr=ev.target.closest("[data-lrdraft]");
+  if(dr){const x=(LD.leads||[]).find(l=>l.id===dr.dataset.lrdraft);if(!x)return;
+    const auto=ldReplyFill((x.reply_info||{intents:["general"]}).intents,x);
+    if(dr.value.trim()===auto.trim()){delete x.reply_draft;ldPost("/api/leads/replydraft",{id:x.id,text:""})}else{x.reply_draft=dr.value;ldPost("/api/leads/replydraft",{id:x.id,text:dr.value})}return}
+  const sn=ev.target.closest("[data-snip]");
+  if(sn){LD.reply_snippets={...ldSnip(),[sn.dataset.snip]:sn.value};ldPost("/api/leads/snippets",{snippets:{[sn.dataset.snip]:sn.value}});
+    document.querySelectorAll("[data-lrdraft]").forEach(t=>{const x=(LD.leads||[]).find(l=>l.id===t.dataset.lrdraft);if(x&&x.reply_draft==null)t.value=ldReplyFill((x.reply_info||{intents:["general"]}).intents,x)})}});
+function leadCard(x){
+  const open=ldOpen.has(x.id),body=x.detail||x.snippet||"",tags=(x.notes||[]).map(n=>`<span class="ldtag ${n==="Low pay"?"warn":""}">${esc(n)}</span>`).join("")+(x.kws||[]).map(k=>`<span class="ldtag">&#128269; ${esc(k)}</span>`).join("");
+  const rs=x.reasons||[],prog=x.status!=="new"&&x.status!=="dropped";
+  const acts=x.status==="new"
+    ?`<button class="ldb ldy" data-ldquick="${esc(x.id)}" title="Copies the message and opens the post. You paste it and press send there.">Copy &amp; open</button>${ihb("I applied",`data-ldmark="${esc(x.id)}" data-to="applied"`,"sm")}<button class="ldb" data-ldmark="${esc(x.id)}" data-to="dropped">Not for us</button>`
+    :x.status==="dropped"
+    ?`<button class="ldb" data-ldmark="${esc(x.id)}" data-to="new">Restore</button>`
+    :`<select data-ldstatus="${esc(x.id)}" aria-label="Status">${LD_ST.slice(1,5).map(([k,l])=>`<option value="${k}" ${x.status===k?"selected":""}>${l}</option>`).join("")}</select><button class="ldb" data-ldmark="${esc(x.id)}" data-to="new" title="Back to New">Back to New</button>`;
+  return `<div class="ld v-${x.verdict} ${x.status==="dropped"?"dim":""}"><div class="ldh"><label class="ldsel" title="Pick to reach out"><input type="checkbox" data-ldsel="${esc(x.id)}" ${ldSel.has(x.id)?"checked":""}><span></span></label>${lgo(x.source)}<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a><span class="ldv v-${x.verdict}" title="${LD_VERD[x.verdict]||x.verdict}" aria-label="${LD_VERD[x.verdict]||x.verdict}"><i></i></span></div>
+    <div class="ldm">${x.pay?`<span>${esc(x.pay)}</span>`:"<span>Pay not shown</span>"}<span>${esc(ldDay(x.posted))}</span><span class="ldsc" title="${esc((x.why||[]).join(" · ")||"no score")}">Match ${x.score==null?0:x.score}</span></div>
+    ${rs.length?`<div class="ldr1">${esc(rs[0])}${rs.length>1?" +"+(rs.length-1)+" more":""}</div>`:""}
+    <div class="ldmore">${tags?`<div class="ldt">${tags}</div>`:""}${open&&rs.length>1?`<ul class="ldr">${rs.map(r=>`<li>${esc(r)}</li>`).join("")}</ul>`:""}${body?`<p class="ldd ${open?"open":""}">${esc(body)}</p>`:""}</div>
+    ${prog?replyBlock(x):""}<div class="lda">${acts}<span style="flex:1"></span><a class="ldb ic ldopen" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Open post" aria-label="Open post">&#8599;</a><button class="ldb ic" data-ldmore="${esc(x.id)}" title="${open?"Show less":"Show full details"}" aria-label="Details">${open?"&#8963;":"&#8943;"}</button></div></div>`}
+function ldSet(id,to,toastText){
+  const x=(LD.leads||[]).find(l=>l.id===id);if(!x)return;const prev=x.status;x.status=to;
+  if(toastText){ldToast={text:toastText,id,prev};clearTimeout(ldToastT);ldToastT=setTimeout(()=>{ldToast=null;if(view==="clients")renderMain(true)},7000)}
+  renderMain(true);
+  fetch("/api/leads/status?id="+encodeURIComponent(id)+"&s="+encodeURIComponent(to),{method:"POST"})}
+$("view").addEventListener("click",ev=>{const t=ev.target.closest("[data-ldscan],[data-ldkw],[data-ldfit],[data-ldskip],[data-ldsec],[data-ldmore],[data-ldmark],[data-ldundo],[data-ldconn]");if(!t||view!=="clients")return;
+  ev.preventDefault();const d=t.dataset;
+  if(d.ldscan){ldDoScan()}
+  else if(d.ldkw){const v=$("ldkwin").value.split(",").map(x=>x.trim()).filter(Boolean);
+    actBtn(t,async()=>{const r=await fetch("/api/leads/keywords",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keywords:v})});
+      if(!r.ok)return errOf(r);await loadLeads();ldToast={text:"Saved. Scanning OnlineJobs.ph for: "+v.join(", ")};clearTimeout(ldToastT);ldToastT=setTimeout(()=>{ldToast=null;if(view==="clients")renderMain(true)},7000);ldDoScan()})}
+  else if(d.ldfit){ldF.fit=!ldF.fit;renderMain(true)}
+  else if(d.ldskip){ldF.skip=!ldF.skip;renderMain(true)}
+  else if(d.ldsec){ldSec=d.ldsec;renderMain(true)}
+  else if(d.ldmore){ldOpen.has(d.ldmore)?ldOpen.delete(d.ldmore):ldOpen.add(d.ldmore);renderMain(true)}
+  else if(d.ldmark){const to=d.to;ldSet(d.ldmark,to,to==="applied"?"Moved to In progress (Applied).":to==="dropped"?"Moved to Dropped.":"Moved back to New.")}
+  else if(d.ldundo&&ldToast){const u=ldToast;ldToast=null;ldSet(u.id,u.prev)}
+  else if(d.ldconn){ldConnect(d.ldconn,d.to)}});
+$("view").addEventListener("change",ev=>{const s=ev.target.closest("[data-ldstatus]");if(!s)return;
+  const l=({applied:"Applied",replied:"Replied",call:"Call",client:"Client"})[s.value]||s.value;ldSet(s.dataset.ldstatus,s.value,"Marked "+l+".")});
+$("view").addEventListener("change",ev=>{const s=ev.target.closest("[data-ldsort]");if(!s)return;ldSort=s.value;try{localStorage.setItem("cf:ldsort",ldSort)}catch(e){}renderMain(true)});
+$("view").addEventListener("change",ev=>{const m=ev.target.closest("[data-ldpaymode],[data-ldpaytarget]");if(!m)return;
+  if(m.matches("[data-ldpaymode]"))ldPay.mode=m.value;else if(+m.value>0)ldPay.target=Math.min(99900,Math.max(100,Math.round(+m.value)));ldPaySave();renderMain(true)});
+$("view").addEventListener("click",ev=>{const b=ev.target.closest("[data-ldstep]");if(!b)return;ev.preventDefault();const v=Math.min(99900,Math.max(100,Math.round((+ldPay.target||1000)/100)*100+100*(+b.dataset.ldstep)));ldPay.target=v;ldPaySave();renderMain(true)});
+$("view").addEventListener("click",ev=>{const t=ev.target.closest("[data-ldtype]");if(!t)return;ldType=t.dataset.ldtype;localStorage.setItem("cf:ldtype",ldType);renderMain(true)});
+$("view").addEventListener("click",ev=>{if(!ev.target.closest("[data-ldgear]"))return;ldGear=!ldGear;renderMain(true)});
+$("view").addEventListener("click",ev=>{if(!ev.target.closest("[data-ldpayunk]"))return;ldPay.unk=!ldPay.unk;ldPaySave();renderMain(true)});
+$("view").addEventListener("keydown",ev=>{if(ev.target.id==="ldkwin"&&ev.key==="Enter"){ev.preventDefault();document.querySelector("[data-ldkw]").click()}});
+setInterval(()=>{if(view==="clients"&&LD.scanning)loadLeads(true)},2500);
+loadLeads();
+</script>
+</body>
+</html>

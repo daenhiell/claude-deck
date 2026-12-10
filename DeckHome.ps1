@@ -157,6 +157,15 @@ function Add-Columns($grid, [object[]]$widths) {
             <Border x:Name="NavAgents" Padding="10,8" Cursor="Hand" Background="Transparent">
               <TextBlock x:Name="NavAgentsText" Text="Agents" FontSize="12"/>
             </Border>
+            <Border x:Name="NavClients" Padding="10,8" Cursor="Hand" Background="Transparent">
+              <TextBlock x:Name="NavClientsText" Text="Clients" FontSize="12" Foreground="#8D8D8D"/>
+            </Border>
+            <Border x:Name="NavLibrary" Padding="10,8" Cursor="Hand" Background="Transparent">
+              <TextBlock x:Name="NavLibraryText" Text="Library" FontSize="12" Foreground="#8D8D8D"/>
+            </Border>
+            <Border x:Name="NavTemplates" Padding="10,8" Cursor="Hand" Background="Transparent">
+              <TextBlock x:Name="NavTemplatesText" Text="Templates" FontSize="12" Foreground="#8D8D8D"/>
+            </Border>
             <TextBlock Text="APP" Foreground="#5D5D5D" FontSize="10" Margin="10,24,0,8"/>
             <Border x:Name="NavGeneral" Padding="10,8" Cursor="Hand" Background="Transparent">
               <TextBlock x:Name="NavGeneralText" Text="General" FontSize="12"/>
@@ -205,11 +214,14 @@ function Add-Columns($grid, [object[]]$widths) {
           <Border Grid.Column="1" BorderBrush="#262626" BorderThickness="1,0,0,0">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
               <StackPanel Margin="24,22,24,24">
+                <TextBlock x:Name="LimitChip" Foreground="#8D8D8D" FontSize="11" Margin="0,0,0,10" ToolTip="Tokens in your current 5-hour Claude window (from local transcripts)"/>
                 <TextBlock x:Name="NeedHead" FontWeight="SemiBold" FontSize="28" TextWrapping="Wrap" Margin="0,0,0,20"/>
                 <TextBlock x:Name="NeedLabel" Text="NEEDS YOU" Foreground="#FF5A0A" FontSize="10" FontWeight="Bold" Margin="0,0,0,8"/>
                 <StackPanel x:Name="NeedList"/>
                 <TextBlock x:Name="ReadyLabel" Text="READY FOR YOU" Foreground="#8D8D8D" FontSize="10" FontWeight="Bold" Margin="0,18,0,8"/>
                 <StackPanel x:Name="ReadyList"/>
+                <TextBlock x:Name="ProjLabel" Text="PROJECTS (click to resume)" Foreground="#8D8D8D" FontSize="10" FontWeight="Bold" Margin="0,18,0,8" Visibility="Collapsed"/>
+                <StackPanel x:Name="ProjList"/>
               </StackPanel>
             </ScrollViewer>
           </Border>
@@ -226,6 +238,11 @@ function Add-Columns($grid, [object[]]$widths) {
         <ScrollViewer x:Name="PageTrouble" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="TroubleBody" Margin="40,30,40,30" Width="720" HorizontalAlignment="Left"/>
         </ScrollViewer>
+        <ScrollViewer x:Name="PageTemplates" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="TemplatesBody" Margin="28,22,28,24"/>
+        </ScrollViewer>
+        <Grid x:Name="PageLibrary" Visibility="Collapsed" Background="#0B0B0B"/>
+        <Grid x:Name="PageClients" Visibility="Collapsed" Background="#0B0B0B"/>
         <ScrollViewer x:Name="PageCard" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
           <StackPanel x:Name="CardBody" Margin="44,26,44,30" Width="700" HorizontalAlignment="Left"/>
         </ScrollViewer>
@@ -240,9 +257,9 @@ try { $homeWin.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Ob
 $hw = @{}
 foreach ($name in @('Logo', 'Version', 'NavHome', 'NavAgents', 'NavAbout', 'NavHomeText', 'NavAgentsText', 'NavAboutText',
     'NavBadge', 'NavBadgeText', 'TopBar', 'StatNeeds', 'StatWorking', 'StatDone', 'StatRun', 'MinButton', 'HideButton',
-    'PageHome', 'PageAgents', 'PageAbout', 'PageCard', 'TileScroll', 'HomeTiles', 'NeedHead', 'NeedLabel', 'NeedList',
-    'ReadyLabel', 'ReadyList', 'AgentRows', 'AboutBody', 'CardBody',
-    'NavGeneral', 'NavGeneralText', 'NavTrouble', 'NavTroubleText', 'PageGeneral', 'PageTrouble', 'GeneralBody', 'TroubleBody', 'TalkButton', 'LinkButton')) {
+    'LimitChip', 'PageHome', 'PageAgents', 'PageAbout', 'PageCard', 'TileScroll', 'HomeTiles', 'NeedHead', 'NeedLabel', 'NeedList',
+    'ReadyLabel', 'ReadyList', 'ProjLabel', 'ProjList', 'AgentRows', 'AboutBody', 'CardBody',
+    'NavClients', 'NavClientsText', 'PageClients', 'NavLibrary', 'NavLibraryText', 'PageLibrary', 'NavTemplates', 'NavTemplatesText', 'PageTemplates', 'TemplatesBody', 'NavGeneral', 'NavGeneralText', 'NavTrouble', 'NavTroubleText', 'PageGeneral', 'PageTrouble', 'GeneralBody', 'TroubleBody', 'TalkButton', 'LinkButton')) {
   $hw[$name] = $homeWin.FindName($name)
 }
 [System.Windows.Media.RenderOptions]::SetEdgeMode($hw.Logo, [System.Windows.Media.EdgeMode]::Aliased)
@@ -282,10 +299,150 @@ $homeWin.Add_Closing({ param($s, $e) if (-not $script:Quitting) { $e.Cancel = $t
 $hw.NavHome.Add_MouseLeftButtonUp({ Set-Page 'home' })
 $hw.NavAgents.Add_MouseLeftButtonUp({ Set-Page 'agents' })
 $hw.NavAbout.Add_MouseLeftButtonUp({ Set-Page 'about' })
+# Clients: a small choice opens next to the button (browser tab, or the Deck's own app window).
+$hw.NavClients.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true })
+$hw.NavClients.Add_PreviewMouseLeftButtonUp({ param($s, $e) $e.Handled = $true; try { if ($script:ClientPop -and $script:ClientPop.IsOpen) { $script:ClientPop.IsOpen = $false } else { Show-ClientChoice } } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) clients menu failed: $_" } })
 $hw.NavGeneral.Add_MouseLeftButtonUp({ Set-Page 'general' })
 $hw.NavTrouble.Add_MouseLeftButtonUp({ Set-Page 'trouble' })
 $hw.TalkButton.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Start-TalkFromHome })
 $hw.TileScroll.Add_SizeChanged({ Set-HomeEmpties })
+
+# Client Finder (user, 2026-12-10): clients\server.py is a tiny local website (Python stdlib only, about 100 KB). Started hidden
+# with pythonw; if it already runs, the script just opens the page. Data stays in clients\leads.json.
+function Test-ClientPort {
+  try { $c = New-Object System.Net.Sockets.TcpClient; $r = $c.BeginConnect('127.0.0.1', 8800, $null, $null); $ok = $r.AsyncWaitHandle.WaitOne(300) -and $c.Connected; $c.Close(); return $ok } catch { return $false }
+}
+
+function Find-AppBrowser {
+  foreach ($p in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe")) {
+    if (Test-Path -LiteralPath $p) { return $p }
+  }
+  return $null
+}
+
+# The Client Finder as a page inside the Deck's full window (user, 2026-12-10: "sa project mismo, hindi sa bagong floating window").
+# A WebView2 control sits in PageClients. WebView2's runtime ships with Windows 11 and Edge; its small .NET wrapper (about 750 KB)
+# is copied once from the copy Microsoft Office carries into %LOCALAPPDATA%\ClaudeDeck\webview2, never into this repo.
+# Returns $false when it cannot (no Office copy), and the caller then falls back to an Edge app window.
+function Import-WebView2 {
+  try {
+    $dir = Join-Path $env:LOCALAPPDATA 'ClaudeDeck\webview2'
+    $need = @('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')
+    if (@($need | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_)) }).Count) {
+      $from = Get-ChildItem "$env:ProgramFiles\Microsoft Office\root" -Recurse -Filter 'Microsoft.Web.WebView2.WinForms.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
+      if (-not $from) { return $false }
+      New-Item -ItemType Directory -Force $dir | Out-Null
+      foreach ($f in $need) { Copy-Item -LiteralPath (Join-Path $from.DirectoryName $f) $dir -Force }
+    }
+    Add-Type -AssemblyName System.Windows.Forms, WindowsFormsIntegration
+    Add-Type -Path (Join-Path $dir 'Microsoft.Web.WebView2.Core.dll')
+    Add-Type -Path (Join-Path $dir 'Microsoft.Web.WebView2.WinForms.dll')
+    if ($env:PATH -notlike "*$dir*") { $env:PATH = $dir + ';' + $env:PATH }
+    return $true
+  } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) webview2 load failed: $_"; return $false }
+}
+
+function Initialize-ClientsView {
+  if ($script:ClientWeb) { return $true }
+  try {
+    if (-not (Import-WebView2)) { return $false }
+    $hostCtl = New-Object System.Windows.Forms.Integration.WindowsFormsHost
+    $wv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
+    $props = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
+    $props.UserDataFolder = Join-Path $env:LOCALAPPDATA 'ClaudeDeck\clients-webview'
+    $wv.CreationProperties = $props
+    $hostCtl.Child = $wv
+    [void]$hw.PageClients.Children.Add($hostCtl)
+    $script:ClientWeb = $wv
+    $wv.Source = [Uri]'http://127.0.0.1:8800'
+    return $true
+  } catch {
+    Add-Content -Path $Log -Value "$(Get-Date -Format s) clients view failed: $_"
+    $script:ClientWeb = $null
+    return $false
+  }
+}
+
+# Starts the local server if it is down (hidden, pythonw). Returns $true when the port answers.
+function Start-ClientServer {
+  if (Test-ClientPort) { return $true }
+  $py = $Python
+  $pyw = $py -replace 'python\.exe$', 'pythonw.exe'
+  if (Test-Path -LiteralPath $pyw) { $py = $pyw }
+  $srv = Join-Path $Here 'clients\server.py'
+  if (-not (Test-Path -LiteralPath $srv)) { return $false }
+  Start-Process $py -ArgumentList ('"' + $srv + '" --no-open') -WindowStyle Hidden
+  for ($i = 0; $i -lt 25 -and -not (Test-ClientPort); $i++) { Start-Sleep -Milliseconds 200 }
+  return (Test-ClientPort)
+}
+
+# The sidebar's Clients: shows the page inside the Deck. Fallbacks, in order: an Edge app window, then the default browser.
+function Open-ClientsPage {
+  try {
+    if (-not (Start-ClientServer)) { return }
+    if (Initialize-ClientsView) { Show-Home 'clients'; return }
+    $url = 'http://127.0.0.1:8800'
+    $exe = Find-AppBrowser
+    if ($exe) {
+      $prof = Join-Path $env:LOCALAPPDATA 'ClaudeDeck\clients-window'
+      Start-Process $exe -ArgumentList @("--app=$url", "--user-data-dir=`"$prof`"", '--window-size=1200,860', '--no-first-run', '--no-default-browser-check')
+    } else { Start-Process $url }
+  } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) client finder failed: $_" }
+}
+
+# Clients asks where to open: the browser, or the page inside the Deck (user, 2026-12-10).
+function Show-ClientChoice {
+  $pop = New-Object System.Windows.Controls.Primitives.Popup
+  $pop.PlacementTarget = $hw.NavClients; $pop.Placement = 'Right'; $pop.StaysOpen = $false
+  $box = New-Object System.Windows.Controls.Border
+  $box.Width = 230; $box.Background = Get-Brush '#121212'; $box.BorderBrush = Get-Brush '#363636'; $box.BorderThickness = 1; $box.Padding = '6'
+  $sp = New-Object System.Windows.Controls.StackPanel
+  $head = New-Text 'OPEN CLIENT FINDER' 10 $Gray 'Bold'; $head.Margin = '8,4,8,6'
+  [void]$sp.Children.Add($head)
+  foreach ($opt in @(@('Open in browser', 'browser'), @('Open here in Claude Deck', 'window'))) {
+    $row = New-Object System.Windows.Controls.Border
+    $row.Padding = '8,8'; $row.Cursor = 'Hand'; $row.Background = [System.Windows.Media.Brushes]::Transparent; $row.Tag = $opt[1]
+    $row.Child = New-Text $opt[0] 12 $NameInk 'Normal'
+    $row.Add_MouseEnter({ param($s, $e) $s.Background = Get-Brush '#262626' })
+    $row.Add_MouseLeave({ param($s, $e) $s.Background = [System.Windows.Media.Brushes]::Transparent })
+    $row.Add_PreviewMouseLeftButtonDown({
+      param($s, $e)
+      $e.Handled = $true; $script:ClientPop.IsOpen = $false
+      try {
+        if ([string]$s.Tag -eq 'window') { Open-ClientsPage }
+        elseif (Start-ClientServer) { Start-Process 'http://127.0.0.1:8800' }
+      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) client choice failed: $_" }
+    })
+    [void]$sp.Children.Add($row)
+  }
+  $box.Child = $sp; $pop.Child = $box
+  $script:ClientPop = $pop
+  $pop.IsOpen = $true
+}
+
+# Library (user, 2026-12-10): aitmpl.com (Claude Code Templates: agents, commands, skills, MCPs) as a page inside the Deck.
+# Same WebView2 as Clients; falls back to the default browser when WebView2 is not available.
+function Open-LibraryPage {
+  try {
+    if (-not $script:LibraryWeb) {
+      if (-not (Import-WebView2)) { Start-Process 'https://www.aitmpl.com/'; return }
+      $hostCtl = New-Object System.Windows.Forms.Integration.WindowsFormsHost
+      $wv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
+      $props = New-Object Microsoft.Web.WebView2.WinForms.CoreWebView2CreationProperties
+      $props.UserDataFolder = Join-Path $env:LOCALAPPDATA 'ClaudeDeck\library-webview'
+      $wv.CreationProperties = $props
+      $hostCtl.Child = $wv
+      [void]$hw.PageLibrary.Children.Add($hostCtl)
+      $script:LibraryWeb = $wv
+      $wv.Source = [Uri]'https://www.aitmpl.com/'
+    }
+    Show-Home 'library'
+  } catch {
+    Add-Content -Path $Log -Value "$(Get-Date -Format s) library page failed: $_"
+    try { Start-Process 'https://www.aitmpl.com/' } catch {}
+  }
+}
+$hw.NavLibrary.Add_PreviewMouseLeftButtonUp({ param($s, $e) $e.Handled = $true; Open-LibraryPage })
 
 function Set-Page([string]$name) {
   $script:Page = $name
@@ -295,10 +452,14 @@ function Set-Page([string]$name) {
   $hw.PageCard.Visibility = $(if ($name -eq 'card') { 'Visible' } else { 'Collapsed' })
   $hw.PageGeneral.Visibility = $(if ($name -eq 'general') { 'Visible' } else { 'Collapsed' })
   $hw.PageTrouble.Visibility = $(if ($name -eq 'trouble') { 'Visible' } else { 'Collapsed' })
+  $hw.PageClients.Visibility = $(if ($name -eq 'clients') { 'Visible' } else { 'Collapsed' })
+  $hw.PageLibrary.Visibility = $(if ($name -eq 'library') { 'Visible' } else { 'Collapsed' })
+  $hw.PageTemplates.Visibility = $(if ($name -eq 'templates') { 'Visible' } else { 'Collapsed' })
   # Built from DeckTalk.ps1 each time they open, so they show what is true now.
+  if ($name -eq 'templates') { try { Build-Templates } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) templates page failed: $_" } }
   if ($name -eq 'general') { Build-General } elseif ($name -eq 'trouble') { Build-Trouble }
   foreach ($nav in @(@('home', 'NavHome', 'NavHomeText'), @('agents', 'NavAgents', 'NavAgentsText'), @('about', 'NavAbout', 'NavAboutText'),
-      @('general', 'NavGeneral', 'NavGeneralText'), @('trouble', 'NavTrouble', 'NavTroubleText'))) {
+      @('general', 'NavGeneral', 'NavGeneralText'), @('trouble', 'NavTrouble', 'NavTroubleText'), @('clients', 'NavClients', 'NavClientsText'), @('library', 'NavLibrary', 'NavLibraryText'), @('templates', 'NavTemplates', 'NavTemplatesText'))) {
     $on = ($nav[0] -eq $name) -or ($name -eq 'card' -and $nav[0] -eq 'home')
     $hw[$nav[1]].Background = $(if ($on) { Get-Brush $Line } else { [System.Windows.Media.Brushes]::Transparent })
     $hw[$nav[2]].Foreground = $(if ($on) { Get-Brush $NameInk } else { Get-Brush $Gray })

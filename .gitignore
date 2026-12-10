@@ -19,3 +19,10 @@ critters.json
 icon-512.png
 logo.png
 logo.ico
+update.json
+update.json.tmp
+clients/leads.json*
+clients/*.log
+limit.json
+limit.json.tmp
+prompts.json
