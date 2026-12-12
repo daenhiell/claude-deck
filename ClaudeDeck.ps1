@@ -272,50 +272,23 @@ public class DeckSpring : EasingFunctionBase {
     }
   }
 
-  # Codex chats join the same way (user, 2026-12-09: "Codex din"): its rollout files under
-  # ~\.codex\sessions\<date>\, names from session_index.jsonl. Working = a task started and not
-  # finished yet. Its own review threads ("Guardian review") are left out.
+  # Codex chats (user, 2026-12-09 "Codex din"; 2026-12-11 "synced with Codex"): the Codex app keeps its threads
+  # in ~\.codex\state_5.sqlite, not in the rollout files (those stop being written), so codex_sync.py reads the
+  # databases and writes the cards into agy\. It runs only when a database changed, in the background; the
+  # cards it writes show on the next tick.
   $CodexHome = Join-Path $env:USERPROFILE '.codex'
-  $script:CodexSeen = @{}
+  $script:CodexStamp = ''
+  $script:AgyFrontAt = 0
+  $script:CodexProc = $null
   function Sync-CodexCards([string]$cardDir) {
-    $root = Join-Path $CodexHome 'sessions'
-    if (-not (Test-Path $root)) { return }
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $files = foreach ($day in (Get-Date), (Get-Date).AddDays(-1)) {
-      $d = Join-Path $root $day.ToString('yyyy\\MM\\dd')
-      if (Test-Path $d) { Get-ChildItem $d -Filter 'rollout-*.jsonl' -ErrorAction SilentlyContinue }
-    }
-    $names = $null
-    foreach ($fi in @($files)) {
-      $mt = [double](New-Object DateTimeOffset $fi.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-      if (($now - $mt) -gt $SleepMs -or $script:CodexSeen[$fi.Name] -eq $mt) { continue }
-      $script:CodexSeen[$fi.Name] = $mt
-      $m = [regex]::Match($fi.BaseName, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')
-      if (-not $m.Success) { continue }
-      $id = $m.Groups[1].Value
-      try {
-        if ($null -eq $names) {
-          $names = @{}
-          try { foreach ($ln in [IO.File]::ReadAllLines((Join-Path $CodexHome 'session_index.jsonl'))) { try { $j = $ln | ConvertFrom-Json; if ($j.id) { $names[[string]$j.id] = [string]$j.thread_name } } catch {} } } catch {}
-        }
-        $label = [string]$names[$id]
-        if ($label -eq 'Guardian review') { continue }
-        $fs = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite')
-        try { [void]$fs.Seek([Math]::Max(0, $fs.Length - 262144), 'Begin'); $tail = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
-        $started = $tail.LastIndexOf('"type":"task_started"'); $ended = [Math]::Max($tail.LastIndexOf('"type":"task_complete"'), $tail.LastIndexOf('"type":"turn_aborted"'))
-        if ($started -lt 0 -and $ended -lt 0) { continue }   # nothing has run in it yet
-        $st = $(if ($started -gt $ended) { 'working' } else { 'done' })
-        $card = Join-Path $cardDir "$id.json"
-        $old = $null; try { $old = [IO.File]::ReadAllText($card) | ConvertFrom-Json } catch {}
-        if (-not $label) { $label = $(if ($old -and $old.label) { [string]$old.label } else { 'Codex chat' }) }
-        if ($label.Length -gt 60) { $label = $label.Substring(0, 59) + [char]0x2026 }
-        $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
-        $c = [ordered]@{ id = $id; kind = 'codex'; label = $label; labelFrom = 'codex'; status = $st; activity = $st; model = ''; cwd = ''
-          startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
-        if (-not (Test-Path $cardDir)) { [void](New-Item -ItemType Directory $cardDir) }
-        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
-      } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) codex sync ${id}: $_" }
-    }
+    if (-not (Test-Path (Join-Path $CodexHome 'state_5.sqlite'))) { return }
+    $stamp = (@('state_5.sqlite', 'state_5.sqlite-wal', 'thread_history_1.sqlite-wal') | ForEach-Object {
+      $f = Join-Path $CodexHome $_; if (Test-Path $f) { (Get-Item $f).LastWriteTimeUtc.Ticks } }) -join ','
+    if ($stamp -eq $script:CodexStamp) { return }
+    if ($script:CodexProc -and -not $script:CodexProc.HasExited) { return }
+    $script:CodexStamp = $stamp
+    try { $script:CodexProc = Start-DeckPy @((Join-Path $Here 'codex_sync.py')) $false }
+    catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) codex sync: $_" }
   }
 
   function Get-Agents {
@@ -354,11 +327,19 @@ public class DeckSpring : EasingFunctionBase {
     $agyDir = Join-Path $Here 'agy'
     Sync-AgyCards $agyDir
     Sync-CodexCards $agyDir   # Codex cards live next to the Antigravity ones
+    # Antigravity keeps no "read" flag, so its window being in front after a chat finished counts as seen
+    # (user, 2026-12-11: the green goes away once you open it there, same as Codex).
+    try {
+      $h = [DeckWin.Fg]::GetForegroundWindow(); [uint32]$fp = 0; [void][DeckWin.Fg]::GetWindowThreadProcessId($h, [ref]$fp)
+      $pr = Get-Process -Id $fp -ErrorAction SilentlyContinue
+      if ($pr -and $pr.ProcessName -eq 'Antigravity') { $script:AgyFrontAt = $now }
+    } catch {}
     if (Test-Path $agyDir) {
       foreach ($file in Get-ChildItem $agyDir -Filter '*.json' -ErrorAction SilentlyContinue) {
         try { $a = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
         if (-not $a.id -or ($now - [double]$a.updatedAt) -gt $AgyGoneMs) { continue }
         if ([string]$a.status -eq 'working' -and ($now - [double]$a.updatedAt) -gt $AgyQuietMs) { $a.status = 'done'; $a.activity = 'done'; $a.since = [double]$a.updatedAt }
+        if ([string]$a.kind -eq 'agy' -and [string]$a.status -eq 'done' -and [double]$script:AgyFrontAt -gt ([double]$a.since + 1500)) { $a.status = 'idle'; $a.activity = 'idle' }
         $since = [double]$a.since
         if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
         $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
@@ -656,9 +637,9 @@ public class DeckSpring : EasingFunctionBase {
   }
 
   function Open-InClaude($a) {
-    # A Codex chat: bring up the Codex app (it has no link to one thread).
+    # A Codex chat: open that exact thread in the Codex app (its own codex://threads/<id> link, 2026-12-11).
     if ([string]$a.kind -eq 'codex') {
-      try { Start-Process 'explorer.exe' 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'; return $true }
+      try { Start-Process ('codex://threads/' + [string]$a.id); return $true }
       catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) open codex failed: $_"; Show-Chat "can't open Codex" 'the Codex app did not start'; return $false }
     }
     # An Antigravity chat: bring up Antigravity on that chat's folder (no link opens one conversation).
@@ -1361,13 +1342,17 @@ public class DeckSpring : EasingFunctionBase {
   . (Join-Path $Here 'DeckResume.ps1')
   # Caption template library page (DeckTemplates.ps1).
   . (Join-Path $Here 'DeckTemplates.ps1')
+  # Collapsible sidebar rail with the smooth width animation (DeckSide.ps1).
+  . (Join-Path $Here 'DeckSide.ps1')
+  # Stats card flyout, like Claudoscope's widget (DeckStats.ps1).
+  . (Join-Path $Here 'DeckStats.ps1')
   $window.Add_Loaded({
     if ($script:Settings.edge -in @('left', 'right', 'top', 'bottom')) { Dock-Edge ([string]$script:Settings.edge) ([double]$script:Settings.edgePos) }
     elseif ($script:Settings.docked) { Dock-Deck ([double]$script:Settings.dockX) }
   })
-  $avatar.Add_MouseRightButtonUp({ Show-Home })
+  $avatar.Add_MouseRightButtonUp({ Show-StatsFromRightClick $avatar 'Left' })
   $window.FindName('HomeLink').Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Show-Home })
-  $avatar.ToolTip = 'Click to open or close, right-click for the full deck, drag to move'
+  $avatar.ToolTip = 'Click to open or close, right-click for stats and the full deck, drag to move'
 
   # The chat bubble (user, 2026-12-03: "make a chat bubble that chats me if
   # done"). It springs out of the critter, stays 8 s, a click opens the deck.

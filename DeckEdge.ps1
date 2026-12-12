@@ -50,7 +50,7 @@ $edgeWin.Add_SourceInitialized({
   $script:EdgeHwnd = (New-Object System.Windows.Interop.WindowInteropHelper $edgeWin).Handle
   [DeckTop]::NoActivate($script:EdgeHwnd)
 })
-$edgeWin.Add_MouseRightButtonUp({ Show-Home })
+$edgeWin.Add_MouseRightButtonUp({ Show-StatsFromRightClick $edgeWin $(switch ([string]$script:EdgeSide) { 'left' { 'Right' } 'top' { 'Bottom' } 'bottom' { 'Top' } default { 'Left' } }) })
 
 function Test-EdgeAlongY { return $script:EdgeSide -in @('left', 'right') }
 

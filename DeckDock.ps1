@@ -40,7 +40,7 @@ $dockWin.Add_SourceInitialized({
   $script:DockHwnd = (New-Object System.Windows.Interop.WindowInteropHelper $dockWin).Handle
   [DeckTop]::NoActivate($script:DockHwnd)
 })
-$dockWin.Add_MouseRightButtonUp({ Show-Home })
+$dockWin.Add_MouseRightButtonUp({ Show-StatsFromRightClick $dockWin 'Top' })
 
 # The taskbar's strip at the bottom of the main screen (in WPF units). With
 # an auto-hiding taskbar the work area reaches the bottom: use 48.

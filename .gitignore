@@ -26,3 +26,7 @@ clients/*.log
 limit.json
 limit.json.tmp
 prompts.json
+stats.json
+stats.json.tmp
+
+plan_usage.json

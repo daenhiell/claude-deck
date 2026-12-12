@@ -137,44 +137,77 @@ function Add-Columns($grid, [object[]]$widths) {
   </WindowChrome.WindowChrome>
   <Border BorderBrush="#262626" BorderThickness="1" Background="#0B0B0B">
     <DockPanel>
-      <Border DockPanel.Dock="Left" Width="208" Background="#121212" BorderBrush="#262626" BorderThickness="0,0,1,0">
+      <Border x:Name="SideBar" DockPanel.Dock="Left" Width="208" Background="#121212" BorderBrush="#262626" BorderThickness="0,0,1,0" ClipToBounds="True">
         <DockPanel Margin="14,18,14,16">
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,30">
-            <Canvas x:Name="Logo" Width="36" Height="20" VerticalAlignment="Center"/>
-            <TextBlock Text="claude deck" Margin="10,0,0,0" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+            <StackPanel x:Name="SideHead" Orientation="Horizontal" Margin="5,0,0,10" Cursor="Hand" Background="Transparent" ToolTip="Open the floating deck">
+              <Canvas x:Name="Logo" Width="36" Height="20" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SideTitle" Text="claude deck" Margin="10,0,0,0" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+            </StackPanel>
+            <Border x:Name="SideToggle" Width="26" Height="26" HorizontalAlignment="Right" Cursor="Hand" Background="#1A1A1A" BorderBrush="#262626" BorderThickness="1">
+              <TextBlock x:Name="SideToggleGlyph" Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="#8D8D8D" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
           </StackPanel>
-          <TextBlock DockPanel.Dock="Bottom" x:Name="Version" Margin="8,0,0,0" Foreground="#5D5D5D" FontSize="10"/>
+          <TextBlock DockPanel.Dock="Bottom" x:Name="Version" Margin="8,0,0,0" Foreground="#5D5D5D" FontSize="10" TextWrapping="NoWrap"/>
           <StackPanel>
-            <TextBlock Text="DECK" Foreground="#5D5D5D" FontSize="10" Margin="10,0,0,8"/>
+            <TextBlock x:Name="LblDeck" Text="DECK" Foreground="#5D5D5D" FontSize="10" Margin="10,0,0,8"/>
             <Border x:Name="NavHome" Padding="10,8" Cursor="Hand" Background="Transparent">
               <DockPanel>
                 <Border x:Name="NavBadge" DockPanel.Dock="Right" MinWidth="18" Height="18" Padding="4,0" Background="#FF5A0A" Visibility="Collapsed">
                   <TextBlock x:Name="NavBadgeText" Foreground="#0B0B0B" FontWeight="Bold" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <TextBlock x:Name="NavHomeText" Text="Home" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock x:Name="IcHome" Text="&#xE80F;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavHomeText" Text="Home" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
               </DockPanel>
             </Border>
             <Border x:Name="NavAgents" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavAgentsText" Text="Agents" FontSize="12"/>
+              <DockPanel>
+                <TextBlock x:Name="IcAgents" Text="&#xE716;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavAgentsText" Text="Agents" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
             <Border x:Name="NavClients" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavClientsText" Text="Clients" FontSize="12" Foreground="#8D8D8D"/>
+              <DockPanel>
+                <TextBlock x:Name="IcClients" Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavClientsText" Text="Clients" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
             <Border x:Name="NavLibrary" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavLibraryText" Text="Library" FontSize="12" Foreground="#8D8D8D"/>
+              <DockPanel>
+                <TextBlock x:Name="IcLibrary" Text="&#xE8F1;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavLibraryText" Text="Library" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
             <Border x:Name="NavTemplates" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavTemplatesText" Text="Templates" FontSize="12" Foreground="#8D8D8D"/>
+              <DockPanel>
+                <TextBlock x:Name="IcTemplates" Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavTemplatesText" Text="Templates" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
-            <TextBlock Text="APP" Foreground="#5D5D5D" FontSize="10" Margin="10,24,0,8"/>
+            <Border x:Name="NavStats" Padding="10,8" Cursor="Hand" Background="Transparent">
+              <DockPanel>
+                <TextBlock x:Name="IcStats" Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavStatsText" Text="Stats" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap" Foreground="#8D8D8D"/>
+              </DockPanel>
+            </Border>
+            <TextBlock x:Name="LblApp" Text="APP" Foreground="#5D5D5D" FontSize="10" Margin="10,24,0,8"/>
             <Border x:Name="NavGeneral" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavGeneralText" Text="General" FontSize="12"/>
+              <DockPanel>
+                <TextBlock x:Name="IcGeneral" Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavGeneralText" Text="General" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
             <Border x:Name="NavTrouble" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavTroubleText" Text="Troubleshoot" FontSize="12"/>
+              <DockPanel>
+                <TextBlock x:Name="IcTrouble" Text="&#xE897;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavTroubleText" Text="Troubleshoot" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
             <Border x:Name="NavAbout" Padding="10,8" Cursor="Hand" Background="Transparent">
-              <TextBlock x:Name="NavAboutText" Text="About" FontSize="12"/>
+              <DockPanel>
+                <TextBlock x:Name="IcAbout" Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
+                <TextBlock x:Name="NavAboutText" Text="About" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+              </DockPanel>
             </Border>
           </StackPanel>
         </DockPanel>
@@ -255,7 +288,7 @@ function Add-Columns($grid, [object[]]$widths) {
 $homeWin = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $homeXaml))
 try { $homeWin.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Here 'logo.ico'))) } catch {}
 $hw = @{}
-foreach ($name in @('Logo', 'Version', 'NavHome', 'NavAgents', 'NavAbout', 'NavHomeText', 'NavAgentsText', 'NavAboutText',
+foreach ($name in @('SideBar', 'SideHead', 'SideTitle', 'SideToggle', 'SideToggleGlyph', 'LblDeck', 'LblApp', 'IcHome', 'IcAgents', 'IcClients', 'IcLibrary', 'IcTemplates', 'IcGeneral', 'IcTrouble', 'IcAbout', 'NavStats', 'NavStatsText', 'IcStats', 'Logo', 'Version', 'NavHome', 'NavAgents', 'NavAbout', 'NavHomeText', 'NavAgentsText', 'NavAboutText',
     'NavBadge', 'NavBadgeText', 'TopBar', 'StatNeeds', 'StatWorking', 'StatDone', 'StatRun', 'MinButton', 'HideButton',
     'LimitChip', 'PageHome', 'PageAgents', 'PageAbout', 'PageCard', 'TileScroll', 'HomeTiles', 'NeedHead', 'NeedLabel', 'NeedList',
     'ReadyLabel', 'ReadyList', 'ProjLabel', 'ProjList', 'AgentRows', 'AboutBody', 'CardBody',
@@ -463,6 +496,7 @@ function Set-Page([string]$name) {
     $on = ($nav[0] -eq $name) -or ($name -eq 'card' -and $nav[0] -eq 'home')
     $hw[$nav[1]].Background = $(if ($on) { Get-Brush $Line } else { [System.Windows.Media.Brushes]::Transparent })
     $hw[$nav[2]].Foreground = $(if ($on) { Get-Brush $NameInk } else { Get-Brush $Gray })
+    if ($hw[$nav[2]].Tag) { $hw[$nav[2]].Tag.Foreground = $hw[$nav[2]].Foreground }
   }
 }
 
