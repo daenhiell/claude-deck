@@ -178,7 +178,7 @@ function Add-Columns($grid, [object[]]$widths) {
                 <TextBlock x:Name="NavLibraryText" Text="Library" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
               </DockPanel>
             </Border>
-            <Border x:Name="NavTemplates" Padding="10,8" Cursor="Hand" Background="Transparent">
+            <Border x:Name="NavTemplates" Visibility="Collapsed" Padding="10,8" Cursor="Hand" Background="Transparent">
               <DockPanel>
                 <TextBlock x:Name="IcTemplates" Text="&#xE8A5;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="20" Foreground="#8D8D8D" VerticalAlignment="Center"/>
                 <TextBlock x:Name="NavTemplatesText" Text="Templates" Margin="10,0,0,0" FontSize="12" VerticalAlignment="Center" TextWrapping="NoWrap"/>
@@ -226,7 +226,7 @@ function Add-Columns($grid, [object[]]$widths) {
             <TextBlock Text="link chats" Foreground="#EEEEEE" FontSize="11" FontWeight="SemiBold"/>
           </Border>
           <Border x:Name="TalkButton" Background="#EEEEEE" Padding="11,4" Cursor="Hand" VerticalAlignment="Center" Margin="0,0,12,0"
-                  ToolTip="Talk to a chat: speak, check the text, pick the chat, send">
+                  ToolTip="Talk to a chat: type it, pick the chat, send">
             <TextBlock Text="talk" Foreground="#121212" FontSize="11" FontWeight="SemiBold"/>
           </Border>
           <TextBlock x:Name="MinButton" Text="&#x2013;" Width="34" TextAlignment="Center" Foreground="#8D8D8D" FontSize="14"
@@ -286,7 +286,7 @@ function Add-Columns($grid, [object[]]$widths) {
 "@
 
 $homeWin = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $homeXaml))
-try { $homeWin.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Here 'logo.ico'))) } catch {}
+try { $homeWin.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Art 'logo.ico'))) } catch {}
 $hw = @{}
 foreach ($name in @('SideBar', 'SideHead', 'SideTitle', 'SideToggle', 'SideToggleGlyph', 'LblDeck', 'LblApp', 'IcHome', 'IcAgents', 'IcClients', 'IcLibrary', 'IcTemplates', 'IcGeneral', 'IcTrouble', 'IcAbout', 'NavStats', 'NavStatsText', 'IcStats', 'Logo', 'Version', 'NavHome', 'NavAgents', 'NavAbout', 'NavHomeText', 'NavAgentsText', 'NavAboutText',
     'NavBadge', 'NavBadgeText', 'TopBar', 'StatNeeds', 'StatWorking', 'StatDone', 'StatRun', 'MinButton', 'HideButton',
@@ -300,7 +300,7 @@ Add-Pixels $hw.Logo $Critter 0 0 2 4 @{ O = $orangeBrush }
 # 2026-12-03: the user's own logo (transparent pixel pig) replaces the drawn critter.
 try {
   $logoBmp = New-Object System.Windows.Media.Imaging.BitmapImage
-  $logoBmp.BeginInit(); $logoBmp.CacheOption = 'OnLoad'; $logoBmp.UriSource = New-Object System.Uri (Join-Path $Here 'logo.png'); $logoBmp.EndInit()
+  $logoBmp.BeginInit(); $logoBmp.CacheOption = 'OnLoad'; $logoBmp.UriSource = New-Object System.Uri (Join-Path $Art 'logo.png'); $logoBmp.EndInit()
   $logoImg = New-Object System.Windows.Controls.Image
   $logoImg.Source = $logoBmp; $logoImg.Width = 26; $logoImg.Height = 26
   [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($logoImg, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)

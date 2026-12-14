@@ -304,7 +304,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/logo.png", "/icon-512.png", "/claude.png", "/critters.png", "/critters.json"):
             name = path[1:]
             try:
-                with open(os.path.join(DECK, name), "rb") as f:
+                p = os.path.join(DECK, name)
+                if not os.path.exists(p): p = os.path.join(DECK, "starter", name)   # downloaded copies: the starter art
+                with open(p, "rb") as f:
                     return self.reply(200, f.read(), "image/png" if name.endswith(".png") else "application/json")
             except OSError:
                 return self.reply(404, {"error": "not found"})

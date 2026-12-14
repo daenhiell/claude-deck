@@ -3,7 +3,7 @@
 # Collapse: labels fade out first (120 ms), then the width eases down (380 ms); expand is the reverse.
 # Rail icons get a tooltip with the name. Clicking the logo opens the floating deck.
 $script:SideOpen = $true
-$script:SideNames = @('Home', 'Agents', 'Clients', 'Library', 'Templates', 'Stats', 'General', 'Trouble', 'About')
+$script:SideNames = @('Home', 'Agents', 'Clients', 'Library', 'Stats', 'General', 'Trouble', 'About')
 $script:SideLabels = @{ Home = 'Home'; Agents = 'Agents'; Clients = 'Clients'; Library = 'Library'; Templates = 'Templates'; Stats = 'Stats'; General = 'General'; Trouble = 'Troubleshoot'; About = 'About' }
 $script:SideFade = @($hw.SideTitle, $hw.Version, $hw.LblDeck, $hw.LblApp, $hw.NavBadge)
 foreach ($n in $script:SideNames) {

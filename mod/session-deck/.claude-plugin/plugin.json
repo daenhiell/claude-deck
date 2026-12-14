@@ -1,0 +1,6 @@
+{
+  "name": "session-deck",
+  "version": "0.1.0",
+  "description": "A deck of every running Claude session: who's working, who needs you, context and cost, with a ping when one needs you",
+  "types": "./types/index.d.ts"
+}
