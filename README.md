@@ -42,7 +42,7 @@ A small always-on-top window for Windows that shows every Claude Code chat you h
 
 ## Critters
 
-The deck ships with its own starter critters in `starter/`: round pixel blobs, plus the Antigravity and Codex critters. To use your own sheet, put `critters.png` and `critters.json` (same format as `starter/critters.json`) next to `ClaudeDeck.ps1`, and the deck uses those instead. To remake the starter set, run `python make_starter_critters.py`; it needs Pillow (`pip install pillow`).
+The deck ships with its own starter critters in `starter/`: orange Claude critters with a different hat for each mood (drawn in `make_claude_critters.py`), plus the Antigravity and Codex critters. To use your own sheet, put `critters.png` and `critters.json` (same format as `starter/critters.json`) next to `ClaudeDeck.ps1`, and the deck uses those instead. To remake the starter set, run `python make_starter_critters.py`; it needs Pillow (`pip install pillow`).
 
 ## Settings and your data
 
