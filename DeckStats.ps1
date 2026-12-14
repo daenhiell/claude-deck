@@ -541,6 +541,8 @@ $script:MeterPalettes = @{
   'Weekly - all models' = @('EC4899', 'A855F7', '6366F1')
   'Higgsfield team'     = @('34D399', '14B8A6', '06B6D4')
   'Higgsfield you'      = @('F472B6', 'C084FC', '60A5FA')
+  'Kie.ai'              = @('FACC15', 'FB923C', 'F43F5E')
+  'ElevenLabs'          = @('E5E7EB', '94A3B8', '475569')
 }
 
 function New-Meter([string]$label, [string]$value, [double]$frac, [string]$color, [string]$note = '') {
@@ -656,6 +658,14 @@ function Build-StatsCardInner([bool]$menu = $false) {
     $lf = [double]$hg.left / [double]$hg.limit
     $hcol = $(if ($lf -ge 0.5) { '#A78BFA' } elseif ($lf -ge 0.2) { '#FBBF24' } else { '#F87171' })
     [void]$sp.Children.Add((New-Meter 'Higgsfield you' ((('{0:N2}' -f [double]$hg.left).TrimEnd('0').TrimEnd('.')) + ' left') $lf $hcol ('resets ' + [string]$hg.resets)))
+  }
+  # Other AI credits (Kie.ai, ElevenLabs): one row per key found in keys.json, from deck_stats.py.
+  foreach ($ai in @($s.ai)) {
+    if (-not $ai) { continue }
+    $af = [double]$ai.frac
+    $acol = $(if ($null -eq $ai.left) { '#6B6B6B' } elseif ($af -ge 0.5) { '#34D399' } elseif ($af -ge 0.2) { '#FBBF24' } else { '#F87171' })
+    $av = $(if ($null -eq $ai.left) { '-' } else { ('{0:N0}' -f [double]$ai.left) + ' left' })
+    [void]$sp.Children.Add((New-Meter ([string]$ai.label) $av $af $acol ([string]$ai.note)))
   }
 
   # Now: the live session, as a plain row.
@@ -831,7 +841,11 @@ function Show-StatsCard($target = $null, [string]$placement = 'Right', [bool]$me
   $captured = $false
   try { $captured = [System.Windows.Input.Mouse]::Capture($wrap, [System.Windows.Input.CaptureMode]::SubTree) } catch {}
   if (-not $captured) { $pop.StaysOpen = $false }
-  # Fresh numbers: run the script now, redraw once it has written.
+  # Fresh numbers: all four limit rows together (user, 2026-12-14). Plan numbers over 15 min old -> the full
+  # refresh (stats script + a free chat writes plan_usage.json); otherwise just the stats script.
+  $stale = $true
+  try { $pu0 = Get-Content -LiteralPath (Join-Path $Here 'plan_usage.json') -Raw | ConvertFrom-Json; $stale = ([DateTimeOffset]::Parse([string]$pu0.at).UtcDateTime -lt [DateTime]::UtcNow.AddMinutes(-15)) } catch {}
+  if ($stale) { try { [void](Invoke-LimitRefresh) } catch {}; return }
   try {
     $script:StatsProc = Start-DeckPy @((Join-Path $Here 'deck_stats.py')) $false
     $t = New-Object System.Windows.Threading.DispatcherTimer

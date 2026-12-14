@@ -116,14 +116,65 @@ def higgs(old):
             "pool": pool, "pool_limit": HIGGS_POOL_LIMIT, "day": today, "at": datetime.now().isoformat()}
 
 
+
+# Other AI credits (user, 2026-12-14). Keys come from env vars or keys.json next to this file, which is
+# gitignored: the repo is public, so a key must never be written anywhere else. No key -> no row.
+AI = [  # label, env var, keys.json name, url, header, how to read the answer
+    ("Kie.ai", "KIE_API_KEY", "kie", "https://api.kie.ai/api/v1/chat/credit", "Authorization", "Bearer "),
+    ("ElevenLabs", "ELEVENLABS_API_KEY", "elevenlabs", "https://api.elevenlabs.io/v1/user/subscription", "xi-api-key", ""),
+]
+
+
+def ai_row(label, data, old_top):
+    """One LIMITS row from an API answer: credits left, bar = left / the most we've seen (Kie has no cap)."""
+    if label == "Kie.ai":
+        left = float(data["data"])
+        top = max(left, old_top or 0)
+        return {"label": label, "left": left, "frac": left / top if top else 0, "top": top, "note": "credits"}
+    left = float(data["character_limit"]) - float(data["character_count"])
+    reset = datetime.fromtimestamp(int(data.get("next_character_count_reset_unix") or 0)).strftime("%b %d")
+    return {"label": label, "left": left, "frac": left / float(data["character_limit"] or 1), "note": "chars, resets " + reset}
+
+
+def ai_credits(old):
+    import urllib.request
+    try:
+        with open(os.path.join(HERE, "keys.json"), encoding="utf-8") as fh:
+            keys = json.load(fh)
+    except Exception:
+        keys = {}
+    tops = {o.get("label"): o.get("top") for o in (old or [])}
+    rows = []
+    for label, env, name, url, head, pre in AI:
+        key = os.environ.get(env) or keys.get(name)
+        if not key:
+            continue
+        try:
+            req = urllib.request.Request(url, headers={head: pre + key, "User-Agent": "claude-deck"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                rows.append(ai_row(label, json.load(r), tops.get(label)))
+        except Exception as e:  # bad key or offline: show the row with the reason, never the key
+            rows.append({"label": label, "left": None, "frac": 0, "note": type(e).__name__})
+    return rows
+
+
+if __name__ == "__main__" and "--test" in sys.argv:
+    k = ai_row("Kie.ai", {"code": 200, "data": 50}, 200)
+    assert k["left"] == 50 and k["frac"] == 0.25 and k["top"] == 200
+    e = ai_row("ElevenLabs", {"character_count": 2500, "character_limit": 10000, "next_character_count_reset_unix": 1767225600}, None)
+    assert e["left"] == 7500 and e["frac"] == 0.75
+    print("ok"); sys.exit()
+
+
 if __name__ == "__main__":
     r = compute()
     try:
         with open(os.path.join(HERE, "stats.json"), encoding="utf-8") as fh:
-            old = json.load(fh).get("higgs")
+            prev = json.load(fh)
     except Exception:
-        old = None
-    r["higgs"] = higgs(old)
+        prev = {}
+    r["higgs"] = higgs(prev.get("higgs"))
+    r["ai"] = ai_credits(prev.get("ai"))
     tmp = os.path.join(HERE, "stats.json.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(r, fh)

@@ -30,3 +30,6 @@ stats.json
 stats.json.tmp
 
 plan_usage.json
+
+# API keys for Kie.ai / ElevenLabs credit rows: never published
+keys.json
