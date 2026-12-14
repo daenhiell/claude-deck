@@ -743,7 +743,12 @@ public static class DeckGripDrag {
       return [int]$AgyLooks[(Get-Hash $id) % $AgyLooks.Count]
     }
     $i = $(if ($script:CharOf.ContainsKey($id)) { $script:CharOf[$id] } else { (Get-Hash $id) % $Looks.Count })
-    if ($a._sleeping) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle'); if ($zz -ge 0) { return $zz } }
+    if ($a._sleeping) {
+      # A chat on the second Claude look ("codex <pose>" rows) sleeps as that critter too (2026-12-15).
+      $nm = $(if ([string]@($Sheet.poses)[[int]$Looks[$i]] -like 'codex *') { 'codex idle' } else { 'idle' })
+      $zz = [array]::IndexOf(@($Sheet.poses), $nm); if ($zz -lt 0) { $zz = [array]::IndexOf(@($Sheet.poses), 'idle') }
+      if ($zz -ge 0) { return $zz }
+    }
     return [int]$Looks[$i]
   }
   function New-Character($a, [double]$px, [bool]$dark) {

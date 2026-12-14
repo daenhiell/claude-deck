@@ -22,13 +22,16 @@ def strip(pose, dark):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    names = POSES + agy.LOOKS + agy.CX_LOOKS
+    # The deck takes turns between "<pose>" and "codex <pose>" rows (its second Claude look), so the invader
+    # critter goes there (user, 2026-12-15: add it, keep the original).
+    names = POSES + ["codex " + p for p in POSES] + agy.LOOKS + agy.CX_LOOKS
     rows = []
     for dark in (False, True):
-        for name in POSES:
-            row = Image.new("RGBA", (7 * FW, FH), (0, 0, 0, 0))
-            for k in range(7): row.paste(claude.draw(name, k, dark), (k * FW, 0))
-            rows.append(row)
+        for shape in ("classic", "invader"):
+            for name in POSES:
+                row = Image.new("RGBA", (7 * FW, FH), (0, 0, 0, 0))
+                for k in range(7): row.paste(claude.draw(name, k, dark, shape), (k * FW, 0))
+                rows.append(row)
         rows += [strip(p, dark) for p in agy.LOOKS + agy.CX_LOOKS]
     sheet = Image.new("RGBA", (7 * FW, len(rows) * FH), (0, 0, 0, 0))
     for i, r in enumerate(rows): sheet.paste(r, (0, i * FH))
