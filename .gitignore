@@ -14,11 +14,11 @@ phone.json
 phone-seen.json
 
 # agents-deck art (no license): kept local, never published
-critters.png
-critters.json
-icon-512.png
-logo.png
-logo.ico
+/critters.png
+/critters.json
+/icon-512.png
+/logo.png
+/logo.ico
 update.json
 update.json.tmp
 clients/leads.json*
@@ -33,3 +33,8 @@ plan_usage.json
 
 # API keys for Kie.ai / ElevenLabs credit rows: never published
 keys.json
+
+# old bell picture (no longer used) and the badge test hook; badge.png / digits.png are our own art and ship
+bell.png
+bell-test.txt
+*.lnk.off

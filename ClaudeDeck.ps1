@@ -13,6 +13,9 @@ param([switch]$Demo)
 
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Art: your own critters.png / logo next to the script, else the starter set made by make_starter_critters.py
+# (the original sheet is unlicensed agents-deck art and is never published).
+$Art = $(if (Test-Path (Join-Path $Here 'critters.json')) { $Here } else { Join-Path $Here 'starter' })
 $Log = Join-Path $Here 'ClaudeDeck.log'
 
 try {
@@ -46,11 +49,169 @@ public class DeckSpring : EasingFunctionBase {
   protected override Freezable CreateInstanceCore() { return new DeckSpring(); }
 }
 "@
+  # Tile drag in compiled code (user, 2026-12-14: 'not smooth enough' with the PowerShell handlers): the grabbed tile
+  # eases after the mouse every rendered frame, the others slide aside, and it glides into its slot on release.
+  # PowerShell gets OnClick(tile) for a press without a drag and OnDrop([me, at]) once the glide ends (or [me, me]).
+  Add-Type -ReferencedAssemblies ([System.Windows.FrameworkElement].Assembly.Location), ([System.Windows.UIElement].Assembly.Location), ([System.Windows.DependencyObject].Assembly.Location), ([System.Xaml.XamlType].Assembly.Location) @"
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+public static class DeckTileDrag {
+  public static Action<object> OnClick, OnDrop;
+  public static bool Active, Gliding;
+  public static string Stats = "";
+  static System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+  static double lastFrame, maxGap; static int frames, moves;
+  static FrameworkElement tile, panel;
+  static Point from, cur;
+  static bool moved;
+  static List<FrameworkElement> all;
+  static List<Point> slots;
+  static int me, at;
+  static TranslateTransform tr;
+  static ScaleTransform sc;
+  static readonly IEasingFunction ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+  public static void Attach(FrameworkElement t, FrameworkElement tilesPanel) {
+    t.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+      FrameworkElement src = e.OriginalSource as FrameworkElement;
+      if (src != null && "deck-x".Equals(src.Tag as string)) return;
+      if (Gliding) { e.Handled = true; return; }
+      e.Handled = true; tile = t; panel = tilesPanel; from = e.GetPosition(panel); moved = false; Active = true; t.CaptureMouse();
+    };
+    t.PreviewMouseMove += delegate(object s, MouseEventArgs e) { Move(t, e); };
+    t.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (Active && tile == t) { e.Handled = true; End(t); } };
+    t.LostMouseCapture += delegate(object s, MouseEventArgs e) { if (Active && tile == t) Cancel(); };
+  }
+  static void Anim(Animatable o, DependencyProperty p, double to, int ms, EventHandler done) {
+    DoubleAnimation a = new DoubleAnimation(to, new Duration(TimeSpan.FromMilliseconds(ms)));
+    a.EasingFunction = ease; Timeline.SetDesiredFrameRate(a, 120);
+    if (done != null) a.Completed += done;
+    o.BeginAnimation(p, a);
+  }
+  static void Begin() {
+    moved = true;
+    all = new List<FrameworkElement>(); slots = new List<Point>();
+    foreach (UIElement row in ((Panel)panel).Children) {
+      Panel rp = row as Panel; if (rp == null) continue;
+      foreach (UIElement c in rp.Children) { FrameworkElement f = c as FrameworkElement; if (f != null) { all.Add(f); slots.Add(f.TranslatePoint(new Point(0, 0), panel)); } }
+    }
+    me = all.IndexOf(tile); at = me;
+    foreach (FrameworkElement f in all) if (f != tile) f.RenderTransform = new TranslateTransform();
+    Panel.SetZIndex(tile, 9); UIElement par = VisualTreeHelper.GetParent(tile) as UIElement; if (par != null) Panel.SetZIndex(par, 9);
+    tr = new TranslateTransform(); sc = new ScaleTransform(1, 1);
+    TransformGroup g = new TransformGroup(); g.Children.Add(sc); g.Children.Add(tr);
+    tile.RenderTransformOrigin = new Point(0.5, 0.5); tile.RenderTransform = g;
+    Anim(sc, ScaleTransform.ScaleXProperty, 1.07, 160, null); Anim(sc, ScaleTransform.ScaleYProperty, 1.07, 160, null);
+    tile.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.92, new Duration(TimeSpan.FromMilliseconds(160))));
+    clock.Restart(); lastFrame = 0; maxGap = 0; frames = 0; moves = 0;
+    CompositionTarget.Rendering += Frame;
+  }
+  // Only measures frame gaps (logged on drop); the tile itself moves 1:1 with the mouse in Move.
+  static void Frame(object s, EventArgs e) {
+    double now = clock.Elapsed.TotalMilliseconds; if (frames > 0 && now - lastFrame > maxGap) maxGap = now - lastFrame; lastFrame = now; frames++;
+  }
+  static void Move(FrameworkElement t, MouseEventArgs e) {
+    if (!Active || tile != t) return;
+    Point p = e.GetPosition(panel); double dx = p.X - from.X, dy = p.Y - from.Y;
+    if (!moved) { if (Math.Abs(dx) + Math.Abs(dy) < 4) return; Begin(); }
+    tr.X = dx; tr.Y = dy; cur = new Point(dx, dy); moves++;
+    double x = slots[me].X + dx, y = slots[me].Y + dy, bd = double.MaxValue; int best = at;
+    for (int i = 0; i < slots.Count; i++) { double d = (slots[i].X - x) * (slots[i].X - x) + (slots[i].Y - y) * (slots[i].Y - y); if (d < bd) { bd = d; best = i; } }
+    if (best != at) { at = best; Shift(); }
+  }
+  static void Shift() {
+    for (int i = 0; i < all.Count; i++) {
+      if (i == me) continue;
+      int n = i;
+      if (me < at && i > me && i <= at) n = i - 1; else if (me > at && i >= at && i < me) n = i + 1;
+      TranslateTransform t = all[i].RenderTransform as TranslateTransform; if (t == null) continue;
+      Anim(t, TranslateTransform.XProperty, slots[n].X - slots[i].X, 260, null);
+      Anim(t, TranslateTransform.YProperty, slots[n].Y - slots[i].Y, 260, null);
+    }
+  }
+  static void End(FrameworkElement t) {
+    Active = false; bool wasMoved = moved;
+    t.ReleaseMouseCapture();
+    if (!wasMoved) { if (OnClick != null) OnClick(t); return; }
+    CompositionTarget.Rendering -= Frame;
+    Gliding = true;
+    double secs = clock.Elapsed.TotalSeconds;
+    Stats = string.Format("drag {0:0.0}s frames {1} ({2:0} fps) worst gap {3:0} ms moves {4}", secs, frames, frames / Math.Max(secs, 0.001), maxGap, moves);
+    int m = me, a = at;
+    Anim(sc, ScaleTransform.ScaleXProperty, 1, 220, null); Anim(sc, ScaleTransform.ScaleYProperty, 1, 220, null);
+    tile.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, new Duration(TimeSpan.FromMilliseconds(220))));
+    Anim(tr, TranslateTransform.XProperty, slots[a].X - slots[m].X, 240, null);
+    Anim(tr, TranslateTransform.YProperty, slots[a].Y - slots[m].Y, 240, delegate { Gliding = false; if (OnDrop != null) OnDrop(new int[] { m, a }); });
+  }
+  static void Cancel() {
+    Active = false;
+    if (!moved) return;
+    CompositionTarget.Rendering -= Frame;
+    Gliding = false;
+    if (OnDrop != null) OnDrop(new int[] { me, me });
+  }
+}
+// Corner grip in compiled code (user, 2026-12-14: grip stretch was laggy): while dragging only the box frame and its clip
+// follow the mouse; PowerShell gets OnStart() first (to make room) and OnEnd([dx, dy]) in DIPs to snap and reflow once.
+public static class DeckGripDrag {
+  public static Action<object> OnStart, OnEnd;
+  public static bool Active;
+  // Set by OnStart: box padding around the tiles, one column / row in DIPs, how many tiles, most columns.
+  public static double PadW, PadH, CW = 120, RH = 116;
+  public static int Count = 1, MaxCols = 4;
+  static Point at; static double w0, h0, w, h;
+  static FrameworkElement box; static RectangleGeometry clip;
+  public static void Attach(FrameworkElement grip, FrameworkElement b, RectangleGeometry c) {
+    grip.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+      if (e.ClickCount >= 2) return;
+      e.Handled = true; box = b; clip = c; Active = true;
+      if (OnStart != null) OnStart(null);
+      box.BeginAnimation(FrameworkElement.WidthProperty, null); box.BeginAnimation(FrameworkElement.HeightProperty, null);
+      clip.BeginAnimation(RectangleGeometry.RectProperty, null);
+      w0 = w = box.ActualWidth; h0 = h = box.ActualHeight; at = Screen(grip, e);
+      grip.CaptureMouse();
+    };
+    grip.PreviewMouseMove += delegate(object s, MouseEventArgs e) {
+      if (!Active) return;
+      Point p = Screen(grip, e);
+      double rawW = w0 - (p.X - at.X), rawH = h0 + (p.Y - at.Y);
+      // The limits follow the tiles (user, 2026-12-14): no wider than all tiles in one row, no taller than the
+      // rows those columns need; past a limit the box only gives a little, like a rubber band.
+      int cols = (int)Math.Max(1, Math.Min(MaxCols, Math.Round((rawW - PadW) / CW)));
+      int rows = (int)Math.Ceiling(Count / (double)cols);
+      w = Rubber(rawW, PadW + CW, PadW + MaxCols * CW);
+      h = Rubber(rawH, PadH + RH, PadH + rows * RH);
+      box.Width = w; box.Height = h; clip.Rect = new Rect(0, 0, w, h);
+    };
+    grip.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (Active) { e.Handled = true; Finish(grip); } };
+    grip.LostMouseCapture += delegate(object s, MouseEventArgs e) { if (Active) Finish(grip); };
+  }
+  static double Rubber(double v, double lo, double hi) {
+    if (v > hi) return hi + 22 * (1 - Math.Exp(-(v - hi) / 60));
+    if (v < lo) return lo - 22 * (1 - Math.Exp(-(lo - v) / 60));
+    return v;
+  }
+  // Mouse position in DIPs of the screen, so the box moving under the mouse does not feed back.
+  static Point Screen(FrameworkElement g, MouseEventArgs e) {
+    Point p = g.PointToScreen(e.GetPosition(g));
+    PresentationSource ps = PresentationSource.FromVisual(g);
+    return ps != null ? ps.CompositionTarget.TransformFromDevice.Transform(p) : p;
+  }
+  static void Finish(FrameworkElement grip) {
+    Active = false; grip.ReleaseMouseCapture();
+    if (OnEnd != null) OnEnd(new double[] { w, h });
+  }
+}
+"@
 
-  $StoreDirs = @(
-    'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\plugins\store',
-    (Join-Path $env:USERPROFILE '.claude\plugins\store')
-  )
+  # Found per user, not hardcoded (2026-12-14, for people who download the deck): the CLI's own store plus any
+  # Desktop App Cloner profiles.
+  $StoreDirs = @(@(Get-ChildItem (Join-Path $env:USERPROFILE 'DesktopAppCloner\config\*\plugins\store') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) +
+    (Join-Path $env:USERPROFILE '.claude\plugins\store'))
   $GoneMs = 60000
   # Antigravity cards have no heartbeat: keep them 6 h, and a card "working" with no hook
   # for 3 min counts as done (its Stop hook may not fire on Windows).
@@ -507,10 +668,10 @@ public class DeckSpring : EasingFunctionBase {
   # body for the orange and green tiles. Frames were drawn at clock ticks
   # 0, 3, 6, 10, 12, 16, 22 (50 ms each). Each chat keeps one look (its hat)
   # and plays its 7 frames. The repo has no license file: keep this personal.
-  $Sheet = Get-Content (Join-Path $Here 'critters.json') -Raw | ConvertFrom-Json
+  $Sheet = Get-Content (Join-Path $Art 'critters.json') -Raw | ConvertFrom-Json
   $atlas = New-Object System.Windows.Media.Imaging.BitmapImage
   $atlas.BeginInit()
-  $atlas.UriSource = New-Object System.Uri (Join-Path $Here 'critters.png')
+  $atlas.UriSource = New-Object System.Uri (Join-Path $Art 'critters.png')
   $atlas.CacheOption = 'OnLoad'
   $atlas.EndInit()
   $atlas.Freeze()
@@ -603,10 +764,9 @@ public class DeckSpring : EasingFunctionBase {
   # opens that chat.
   # Every app index the deck searches. Searching only one profile missed the
   # open chats (root cause found 2026-12-07: they live in the Claude-Data index).
-  $AppSessionDirs = @(
-    'C:\Users\dindin\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code-sessions',
-    'C:\Users\dindin\DesktopAppCloner\profiles\b68ff7e682834d41987da52e233b1ec4\claude-code-sessions',
-    'C:\Users\dindin\DesktopAppCloner\profiles\8ce52f0a3f2a47cf8369c70867090d01\claude-code-sessions')
+  $AppSessionDirs = @(foreach ($g in @((Join-Path $env:LOCALAPPDATA 'Claude-Data\*\claude-code-sessions'), (Join-Path $env:APPDATA 'Claude\claude-code-sessions'),
+      (Join-Path $env:USERPROFILE 'DesktopAppCloner\profiles\*\claude-code-sessions'))) {
+    Get-ChildItem $g -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } })
   $script:AppIds = @{}
   $script:AppDirOf = @{}
   function Get-AppSessionId([string]$cliId) {
@@ -775,12 +935,7 @@ public class DeckSpring : EasingFunctionBase {
                 <TextBlock x:Name="HomeText" Text="Open deck" Foreground="#111111" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
               </StackPanel>
             </Border>
-            <Border x:Name="MicLink" Style="{StaticResource Btn}" Margin="6,0,0,0" ToolTip="Talk to a chat: click, speak, click again">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="MicIcon" Text="&#xE720;" FontFamily="Segoe MDL2 Assets" Foreground="#EEEEEE" FontSize="11" VerticalAlignment="Center" Visibility="Collapsed"/>
-                <TextBlock x:Name="MicText" Text="Mic" Foreground="#EEEEEE" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              </StackPanel>
-            </Border>
+            <!-- The Mic button was removed (user, 2026-12-14: "remove mic"). -->
           </StackPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
             <TextBlock x:Name="Counts" Foreground="#8D8D8D" FontSize="11" VerticalAlignment="Center"/>
@@ -789,7 +944,8 @@ public class DeckSpring : EasingFunctionBase {
             </Border>
           </StackPanel>
         </DockPanel>
-        <ScrollViewer x:Name="TileScroll" VerticalScrollBarVisibility="Auto" MaxHeight="700">
+        <!-- Scrollbar hidden, the wheel still scrolls (user, 2026-12-14: the grip can make the box shorter than its tiles). -->
+        <ScrollViewer x:Name="TileScroll" VerticalScrollBarVisibility="Hidden" MaxHeight="700">
           <StackPanel x:Name="Tiles" HorizontalAlignment="Center"/>
         </ScrollViewer>
       </DockPanel>
@@ -825,8 +981,7 @@ public class DeckSpring : EasingFunctionBase {
         <Polyline Points="0,0 8,6 0,12" Stroke="#363636" StrokeThickness="1"/>
       </Canvas>
     </Grid>
-    <!-- Talk panel (user, 2026-12-03: "add a microphone which I can talk to
-         them"): what the mic heard, which chat gets it, send. Under the box. -->
+    <!-- Talk panel: type a message, pick the chat that gets it, send. Under the box. -->
     <Border x:Name="Talk" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" Visibility="Collapsed"
             Background="#181818" BorderBrush="#363636" BorderThickness="1" Padding="12,10,12,12">
       <StackPanel>
@@ -844,9 +999,6 @@ public class DeckSpring : EasingFunctionBase {
           <Border x:Name="TalkSend" Background="#EEEEEE" Padding="14,5" Cursor="Hand">
             <TextBlock Text="send" Foreground="#121212" FontSize="11" FontWeight="SemiBold"/>
           </Border>
-          <Border x:Name="TalkAgain" Margin="8,0,0,0" BorderBrush="#444444" BorderThickness="1" Padding="12,4" Cursor="Hand">
-            <TextBlock x:Name="TalkAgainText" Text="talk" Foreground="#EEEEEE" FontSize="11"/>
-          </Border>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -855,7 +1007,7 @@ public class DeckSpring : EasingFunctionBase {
 "@
 
   $window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
-  try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Here 'logo.ico'))) } catch {}
+  try { $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create((New-Object System.Uri (Join-Path $Art 'logo.ico'))) } catch {}
   $tiles = $window.FindName('Tiles')
   function Set-Press($b, [double]$to, [int]$ms) {
     $ease = New-Object System.Windows.Media.Animation.CubicEase; $ease.EasingMode = 'EaseOut'
@@ -865,7 +1017,7 @@ public class DeckSpring : EasingFunctionBase {
       $b.RenderTransform.BeginAnimation($dp, $an)
     }
   }
-  foreach ($bn in 'HomeLink', 'MicLink', 'CloseBox') {
+  foreach ($bn in 'HomeLink', 'CloseBox') {
     $b = $window.FindName($bn); if (-not $b) { continue }
     $b.RenderTransform = New-Object System.Windows.Media.ScaleTransform 1, 1
     $b.Add_PreviewMouseLeftButtonDown({ param($s, $e) Set-Press $s 0.95 80 })
@@ -893,6 +1045,23 @@ public class DeckSpring : EasingFunctionBase {
   $script:Sprites = New-Object System.Collections.ArrayList
   $script:DoneSince = @{}
 
+  $script:TileDrag = $null
+  [DeckTileDrag]::OnClick = [Action[object]]{ param($t)
+    $a = $t.Tag
+    if ($a.status -eq 'needs' -and $a.ask -and $a.ask.kind -eq 'question' -and $a.ask.open) { Show-Card ([string]$a.id) } else { Open-ChatTile $a } }
+  # Dropped: save the new order (settings.tileOrder) and rebuild; the rebuilt tiles sit where the slid ones are.
+  [DeckTileDrag]::OnDrop = [Action[object]]{ param($r)
+    try {
+      $me = [int]$r[0]; $at = [int]$r[1]
+      if ($me -ne $at) {
+        $ids = New-Object System.Collections.ArrayList
+        foreach ($row in $tiles.Children) { foreach ($t in $row.Children) { [void]$ids.Add([string]$t.Tag.id) } }
+        $id = $ids[$me]; $ids.RemoveAt($me); $ids.Insert($at, $id)
+        $script:Settings.tileOrder = @($ids); Save-DeckSettings
+      }
+      Add-Content -Path $Log -Value "$(Get-Date -Format s) $([DeckTileDrag]::Stats)"
+      $script:Shown = ''; Update-Deck
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) tile drop failed: $_" } }
   function New-Tile($a) {
     $needs = $a.status -eq 'needs'
     $done = $a.status -eq 'done'
@@ -994,14 +1163,15 @@ public class DeckSpring : EasingFunctionBase {
     $tile.Cursor = 'Hand'
     $tile.Tag = $a
     if ($needs -and $a.ask -and $a.ask.kind -eq 'question' -and $a.ask.open) {
-      $tile.ToolTip = 'Answer it'
-      $tile.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Show-Card ([string]$s.Tag.id) })
+      $tile.ToolTip = 'Answer it. Drag to move'
     } else {
-      $tile.ToolTip = 'Open this chat in Claude'
-      $tile.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; if ([string]$e.OriginalSource.Tag -eq 'deck-x') { Remove-FromDeck $s.Tag } else { Open-ChatTile $s.Tag } })
+      $tile.ToolTip = 'Open this chat in Claude. Drag to move'
       # Right-click a chat to reply to it (2026-12-03: user, "make me able to reply when i right click").
       $tile.Add_PreviewMouseRightButtonUp({ param($s, $e) $e.Handled = $true; Open-ReplyTo $s.Tag })
     }
+    # The x removes the chat; any other press is the drag-or-click of DeckTileDrag (user, 2026-12-14: drag to move).
+    $tile.Add_PreviewMouseLeftButtonDown({ param($s, $e) if ([string]$e.OriginalSource.Tag -eq 'deck-x') { $e.Handled = $true; Remove-FromDeck $s.Tag } })
+    [DeckTileDrag]::Attach($tile, $tiles)
     return $tile
   }
 
@@ -1009,8 +1179,8 @@ public class DeckSpring : EasingFunctionBase {
   # assistant text). Reads only the file's tail, cached by the file's write time.
   # Transcripts live in the CLI's projects folder (found 2026-12-07: the open chats
   # are in ~\.claude\projects, not in the b68 profile this used to search).
-  $ProjRoots = @('C:\Users\dindin\.claude\projects',
-    'C:\Users\dindin\DesktopAppCloner\config\b68ff7e682834d41987da52e233b1ec4\projects')
+  $ProjRoots = @(@(Join-Path $env:USERPROFILE '.claude\projects') +
+    @(Get-ChildItem (Join-Path $env:USERPROFILE 'DesktopAppCloner\config\*\projects') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }))
   $script:SaidCache = @{}
   function Get-LastSaid([string]$cli) {
     try {
@@ -1089,7 +1259,7 @@ public class DeckSpring : EasingFunctionBase {
     # 'v:' prefix so an empty deck's signature never equals the '' that forces a rebuild
     # (before, an empty deck rebuilt and rewrote phone-view.json every 2 s).
     $sig = 'v:' + (($list | ForEach-Object { "$($_.id)|$($_.label)|$($_.status)|$($_._sleeping)|$($_.activity)|$($_.contextPct)|$($_.hue)|$($_.ask.id)|$($_.ask.open)" }) -join ';')
-    if ($sig -eq $script:Shown) { return }
+    if ($sig -eq $script:Shown -or [DeckTileDrag]::Active -or [DeckTileDrag]::Gliding) { return }
     $script:Shown = $sig
 
     # When each chat finished, as this deck first saw it: it celebrates for
@@ -1127,14 +1297,25 @@ public class DeckSpring : EasingFunctionBase {
     # (user, 2026-12-09: a short last row must not sit in the middle).
     $tiles.Children.Clear()
     $cols = [Math]::Max(1, [Math]::Ceiling($list.Count / [Math]::Max(1, [Math]::Ceiling($list.Count / 4))))
+    # The user's own tile order (dragged) and box size (the corner grip): settings tileOrder, deckCols, deckRows.
+    if ([int]$script:Settings.deckCols -gt 0) { $cols = [Math]::Max(1, [Math]::Min([int]$script:Settings.deckCols, $list.Count)) }
+    $ord = @($script:Settings.tileOrder | ForEach-Object { [string]$_ })
+    # Awake chats always come first, sleeping ones last (user, 2026-12-14); the dragged order holds inside each group.
+    $tl = @(for ($i = 0; $i -lt $list.Count; $i++) { $k = [array]::IndexOf($ord, [string]$list[$i].id); [pscustomobject]@{ a = $list[$i]; k = $(if ($list[$i]._sleeping) { 1000000 } else { 0 }) + $(if ($k -lt 0) { 100000 + $i } else { $k }) } }) | Sort-Object k | ForEach-Object { $_.a }
+    $tl = @($tl)
+    $script:TileCount = $tl.Count; $script:CurCols = $cols
+    $allRows = [Math]::Max(1, [Math]::Ceiling($tl.Count / $cols))
+    $script:CurRows = $(if ([int]$script:Settings.deckRows -gt 0) { [Math]::Min([int]$script:Settings.deckRows, $allRows) } else { $allRows })
+    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 3 } else { 2 })
+    if ($tileScroll) { $tileScroll.MaxHeight = $(if ([int]$script:Settings.deckRows -gt 0) { $script:CurRows * ($TH + 2 * $tm) + 1 } else { 700 * [double]$script:Settings.deckSize }) }
     $rowPanel = $null
-    for ($i = 0; $i -lt $list.Count; $i++) {
+    for ($i = 0; $i -lt $tl.Count; $i++) {
       if ($i % $cols -eq 0) {
         $rowPanel = New-Object System.Windows.Controls.StackPanel
         $rowPanel.Orientation = 'Horizontal'; $rowPanel.HorizontalAlignment = 'Left'
         [void]$tiles.Children.Add($rowPanel)
       }
-      [void]$rowPanel.Children.Add((New-Tile $list[$i]))
+      [void]$rowPanel.Children.Add((New-Tile $tl[$i]))
     }
     if ($hw) { Update-Home $list }
     if ($script:Docked) { Update-Dock $list }
@@ -1144,7 +1325,7 @@ public class DeckSpring : EasingFunctionBase {
     if ($body) {
       $oldW = $script:BoxW; $oldH = $script:BoxH
       Set-DeckSize
-      if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxSpring $script:BoxW $script:BoxH 0 }
+      if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxResize $script:BoxW $script:BoxH }
     }
 
     if ($script:TalkShown) { Set-TalkPlace; Update-TalkChats }
@@ -1160,6 +1341,12 @@ public class DeckSpring : EasingFunctionBase {
       }
       elseif ($fresh.Count -gt 0) { Invoke-DeckAlert 'done' ([string]$fresh[0].label) }
     }
+    # Bell = the finished chats the deck still shows as done, i.e. not opened yet (user, 2026-12-14:
+    # gone once all are opened). Outside the Booted check so the first pass after a restart counts too.
+    $bc = @($list | Where-Object { $_.status -eq 'done' }).Count
+    $tf = Join-Path $Here 'bell-test.txt'; if (Test-Path $tf) { $bc = [int](Get-Content $tf -Raw) }  # test: force a count
+    if ($bc -ne $script:BellCount) { Add-Content -Path $Log -Value "$(Get-Date -Format s) bell $($script:BellCount) -> $bc" }
+    $script:BellCount = $bc; if ($script:Bell) { Update-Bell }
 
     # The bubble (General > Chat bubble); not over the talk panel.
     if ($script:Settings.bubble -and -not $script:TalkShown) {
@@ -1195,6 +1382,94 @@ public class DeckSpring : EasingFunctionBase {
     # The bubble's dark square and its edge go too, so only the logo shows (user: remove black background).
     $bubbleBg = $avatar.Children[0]; $bubbleBg.Visibility = 'Collapsed'
   } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) bubble logo failed: $_" }
+  # Done badge (user, 2026-12-14): a red pixel count of finished chats on the logo; it stays until they are opened
+  # or the badge is clicked. (The bell picture above it was dropped, so bell.png is no longer needed.)
+  $script:BellCount = 0; $script:BellHop = 0; $script:UpdateDot = $false; $script:BellK = 0; $script:Bell = $null; 
+  try {
+    $bell = New-Object System.Windows.Controls.Grid
+    $bell.Width = 30; $bell.Height = 26; $bell.HorizontalAlignment = 'Right'; $bell.VerticalAlignment = 'Top'; $bell.Margin = '0,-14,-10,0'
+    $bell.Cursor = 'Hand'; $bell.ToolTip = 'Tapos na tasks. Click to clear'; $bell.Visibility = 'Collapsed'
+    $bi2 = New-Object System.Windows.Controls.Image; $bi2.Width = 24; $bi2.Height = 20; $bi2.Stretch = 'Fill'
+    $bi2.HorizontalAlignment = 'Left'; $bi2.VerticalAlignment = 'Bottom'
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bi2, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [void]$bell.Children.Add($bi2)
+    # Pixel badge (user, 2026-12-14: pixel like before, but smaller): a pill from badge.png (rows = 1/2/3
+    # characters, 24 colour frames) with digits.png glyphs on top, drawn at 2x; make_badge_sheet.py makes both.
+    # Exactly the first look (user, 2026-12-14: 'must be exactly like this'): 2x, on the logo's top-right corner.
+    $bi2.Visibility = 'Collapsed'
+    $u = 2.0
+    $script:BadgeSheet = $null; $script:DigitSheet = $null; $script:PillCache = @{}
+    foreach ($nm in 'badge', 'digits') {
+      $im = New-Object System.Windows.Media.Imaging.BitmapImage
+      $im.BeginInit(); $im.UriSource = New-Object System.Uri (Join-Path $Here "$nm.png"); $im.CacheOption = 'OnLoad'; $im.EndInit(); $im.Freeze()
+      if ($nm -eq 'badge') { $script:BadgeSheet = $im } else { $script:DigitSheet = $im }
+    }
+    # Not $badge: that name is the XAML needs-you badge, and Update-Deck would collapse this one.
+    $pillBox = New-Object System.Windows.Controls.Canvas; $pillBox.Height = 9 * $u; $pillBox.HorizontalAlignment = 'Left'
+    $pillImg = New-Object System.Windows.Controls.Image; $pillImg.Height = 9 * $u; $pillImg.Stretch = 'Fill'
+    $digits = New-Object System.Windows.Controls.Canvas
+    [void]$pillBox.Children.Add($pillImg); [void]$pillBox.Children.Add($digits)
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($pillBox, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+    [void]$bell.Children.Add($pillBox)
+    $bell.Width = 34; $bell.Height = 9 * $u; $bell.Margin = '0'
+    # Effects (user, 2026-12-14: 'bigyan mo ng effect'): a springy pop when the count goes up, a small hop while it waits.
+    $bsc = New-Object System.Windows.Media.ScaleTransform 1, 1; $btr = New-Object System.Windows.Media.TranslateTransform 0, 0
+    $bgr = New-Object System.Windows.Media.TransformGroup; $bgr.Children.Add($bsc); $bgr.Children.Add($btr)
+    $bell.RenderTransform = $bgr; $bell.RenderTransformOrigin = '0.5,0.5'
+    $bell.Tag = @{ img = $bi2; box = $pillBox; pill = $pillImg; digits = $digits; u = $u; row = 0; text = ''; n = 0; sc = $bsc; tr = $btr }
+    [void]$avatar.Children.Add($bell)
+    $script:Bell = $bell
+  } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) bell failed: $_" }
+  function Start-BellPop {  # the badge grows from small with a springy overshoot
+    $pop = New-Object System.Windows.Media.Animation.DoubleAnimation 0.3, 1, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(420)))
+    $pe = New-Object System.Windows.Media.Animation.ElasticEase; $pe.Oscillations = 2; $pe.Springiness = 4; $pe.EasingMode = 'EaseOut'; $pop.EasingFunction = $pe
+    $sc = $script:Bell.Tag.sc
+    $sc.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $pop); $sc.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $pop)
+  }
+  # Nag (user, 2026-12-14: if it is not clicked for a long time it should chat 'hey', with an effect): 3 min after the
+  # count last went up, then every 5 min until the badge is cleared, the critter shakes, the badge pops, the done sound
+  # plays and the chat bubble says a line.
+  $script:NagAt = $null
+  $script:AvatarShake = New-Object System.Windows.Media.TranslateTransform 0, 0
+  $avatar.RenderTransform = $script:AvatarShake
+  function Invoke-BellNag {
+    if (-not $script:NagAt -or (Get-Date) -lt $script:NagAt -or -not $script:Bell -or -not $script:Bell.IsVisible) { return }
+    $script:NagAt = (Get-Date).AddMinutes(5)
+    $n = $script:Bell.Tag.n
+    $lines = @("$n tapos na, silip ka naman", 'psst... naghihintay sila sayo', 'yoo, tapos na kami dito', 'hello? may tapos na oh', "bro, $n chat ready na")
+    $shake = New-Object System.Windows.Media.Animation.DoubleAnimation -3, 3, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(60)))
+    $shake.AutoReverse = $true; $shake.RepeatBehavior = New-Object System.Windows.Media.Animation.RepeatBehavior 5; $shake.FillBehavior = 'Stop'
+    $script:AvatarShake.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $shake)
+    Start-BellPop
+    Invoke-DeckAlert 'done' 'nag'
+    Show-Chat 'hey!' ($lines | Get-Random)
+  }
+  function Update-Bell {
+    if (-not $script:Bell) { return }
+    $t = $script:Bell.Tag
+    # An available Deck update counts as one more notification (user, 2026-12-14); Update-UpdateUi sets UpdateDot.
+    $n = $script:BellCount + $(if ($script:UpdateDot) { 1 } else { 0 })
+    $txt = $(if ($n -gt 99) { '99+' } else { [string]$n })
+    if ($txt -ne $t.text -and $script:DigitSheet) {
+      $t.text = $txt; $t.row = [math]::Min($txt.Length, 3) - 1; $u = $t.u
+      $t.digits.Children.Clear()
+      for ($i = 0; $i -lt $txt.Length; $i++) {
+        $g = '0123456789+'.IndexOf($txt[$i])
+        $di = New-Object System.Windows.Controls.Image; $di.Width = 3 * $u; $di.Height = 5 * $u; $di.Stretch = 'Fill'
+        $di.Source = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $script:DigitSheet, (New-Object System.Windows.Int32Rect -ArgumentList ($g * 4), 0, 3, 5)
+        [System.Windows.Controls.Canvas]::SetLeft($di, (3 + $i * 4) * $u); [System.Windows.Controls.Canvas]::SetTop($di, 2 * $u)
+        [void]$t.digits.Children.Add($di)
+      }
+      $t.pill.Width = (4 * $txt.Length + 5) * $u; $t.box.Width = $t.pill.Width
+      $script:Bell.Width = $t.pill.Width  # bell is right-aligned, so the pill hugs the logo's top-right (user's pick)
+    }
+    $script:Bell.ToolTip = $(if ($script:UpdateDot) { 'Update available + tapos na tasks. Click to clear tasks' } else { 'Tapos na tasks. Click to clear' })
+    $script:Bell.Visibility = $(if ($n -gt 0) { 'Visible' } else { 'Collapsed' })
+    if ($n -gt $t.n) { Start-BellPop; $script:NagAt = (Get-Date).AddMinutes(3) }
+    if ($n -eq 0) { $script:NagAt = $null }
+    $t.n = $n
+  }
+  Update-Bell  # the deck's first pass can run before the badge exists
   $script:Spring = New-Object DeckSpring
   $script:Spring.Freeze()
   # The box's dark square only shows while the deck is open or docked (user: no black square behind the logo).
@@ -1248,14 +1523,29 @@ public class DeckSpring : EasingFunctionBase {
     $script:BoxClip.BeginAnimation([System.Windows.Media.RectangleGeometry]::RectProperty, $an)
   }
 
+  # The open box changing size (more tiles, the corner grip, Deck size) eases there as a whole (user, 2026-12-14:
+  # 'smooth animation ung whole box'): the box's own width and height animate; the clip covers both sizes meanwhile.
+  function Start-BoxResize([double]$w, [double]$h, [bool]$spring = $false) {
+    $cw = $box.ActualWidth; $ch = $box.ActualHeight
+    $script:BoxClip.BeginAnimation([System.Windows.Media.RectangleGeometry]::RectProperty, $null)
+    $script:BoxClip.Rect = New-Object System.Windows.Rect 0, 0, ([Math]::Max($cw, $w)), ([Math]::Max($ch, $h))
+    foreach ($pr in @(@([System.Windows.FrameworkElement]::WidthProperty, $cw, $w), @([System.Windows.FrameworkElement]::HeightProperty, $ch, $h))) {
+      $an = New-Object System.Windows.Media.Animation.DoubleAnimation ([double]$pr[1]), ([double]$pr[2]), (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds($(if ($spring) { 520 } else { 340 }))))
+      $an.EasingFunction = $(if ($spring) { $script:Spring } else { $script:EaseOut }); $an.FillBehavior = 'Stop'
+      [System.Windows.Media.Animation.Timeline]::SetDesiredFrameRate($an, 60)
+      if ($pr[0] -eq [System.Windows.FrameworkElement]::HeightProperty) { $an.Add_Completed({ if ($script:Open) { $script:BoxClip.Rect = New-Object System.Windows.Rect 0, 0, $script:BoxW, $script:BoxH } }) }
+      $box.SetValue($pr[0], [double]$pr[2])
+      $box.BeginAnimation($pr[0], $an)
+    }
+  }
+
   # At XS the header shows only icons, so it is no wider than the tiles.
   function Set-HeaderCompact([bool]$on) {
     $v = $(if ($on) { 'Collapsed' } else { 'Visible' }); $iv = $(if ($on) { 'Visible' } else { 'Collapsed' })
-    foreach ($n in 'HomeText', 'MicText', 'Counts') { $window.FindName($n).Visibility = $v }
-    foreach ($n in 'HomeIcon', 'MicIcon') { $window.FindName($n).Visibility = $iv }
-    foreach ($n in 'HomeLink', 'MicLink') { $window.FindName($n).Padding = $(if ($on) { '7,0' } else { '11,0' }) }
+    foreach ($n in 'HomeText', 'Counts') { $window.FindName($n).Visibility = $v }
+    $window.FindName('HomeIcon').Visibility = $iv
+    $window.FindName('HomeLink').Padding = $(if ($on) { '7,0' } else { '11,0' })
     $window.FindName('CloseBox').Margin = $(if ($on) { '4,0,0,0' } else { '10,0,0,0' })
-    $window.FindName('MicLink').Margin = $(if ($on) { '4,0,0,0' } else { '6,0,0,0' })
   }
 
   # Deck size (user, 2026-12-03: "make me able to customize its size"):
@@ -1272,7 +1562,7 @@ public class DeckSpring : EasingFunctionBase {
     $script:Shown = ''; Update-Deck
     $oldW = $script:BoxW; $oldH = $script:BoxH
     Set-DeckSize
-    if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxSpring $script:BoxW $script:BoxH 0 }
+    if ($script:Open -and ($oldW -ne $script:BoxW -or $oldH -ne $script:BoxH)) { Start-BoxResize $script:BoxW $script:BoxH }
   }
 
   # The deck's full size from its tiles; the window grows (never shrinks) to
@@ -1294,6 +1584,41 @@ public class DeckSpring : EasingFunctionBase {
       $window.Left = $right - $needW
     } else { $window.Width = $needW; $window.Height = $needH }
   }
+
+  # Corner grip (user, 2026-12-14: 'pede ko mastretch in and out'): drag the box's bottom-left corner; it snaps to
+  # whole columns and rows of tiles (settings deckCols, deckRows) and the box eases there. Double-click: back to auto.
+  $grip = New-Object System.Windows.Controls.Canvas
+  $grip.Width = 14; $grip.Height = 14; $grip.HorizontalAlignment = 'Left'; $grip.VerticalAlignment = 'Bottom'
+  $grip.Background = [System.Windows.Media.Brushes]::Transparent; $grip.Cursor = 'SizeNESW'; $grip.ToolTip = 'Drag to stretch the deck. Double-click: auto size'
+  foreach ($xy in @(@(3, 9), @(3, 5), @(7, 9), @(3, 1), @(7, 5), @(11, 9))) {
+    $px = New-Object System.Windows.Shapes.Rectangle; $px.Width = 2; $px.Height = 2; $px.Fill = Get-Brush '#5A5A5A'
+    [System.Windows.Controls.Canvas]::SetLeft($px, $xy[0]); [System.Windows.Controls.Canvas]::SetTop($px, $xy[1]); [void]$grip.Children.Add($px)
+  }
+  foreach ($pn in 'Opacity', 'Visibility') {
+    $bd = New-Object System.Windows.Data.Binding $pn; $bd.Source = $body
+    [void]$grip.SetBinding($(if ($pn -eq 'Opacity') { [System.Windows.UIElement]::OpacityProperty } else { [System.Windows.UIElement]::VisibilityProperty }), $bd)
+  }
+  [void]$box.Children.Add($grip)
+  $grip.Add_PreviewMouseLeftButtonDown({ param($s, $e)
+      if ($e.ClickCount -ge 2) { $e.Handled = $true; $script:Settings.deckCols = 0; $script:Settings.deckRows = 0; Save-DeckSettings; $script:Shown = ''; Update-Deck; Start-BoxResize $script:BoxW $script:BoxH } })
+  # Tell the grip the tile grid (padding, one column/row, how many tiles) and make room for the biggest box first,
+  # so the window never resizes mid-drag.
+  [DeckGripDrag]::OnStart = [Action[object]]{ param($x)
+    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 3 } else { 2 }); $k = $script:TileScale.ScaleX
+    $cw = ($TW + 2 * $tm) * $k; $rh = ($TH + 2 * $tm) * $k; $n = [Math]::Max(1, $script:TileCount)
+    [DeckGripDrag]::CW = $cw; [DeckGripDrag]::RH = $rh; [DeckGripDrag]::Count = $n; [DeckGripDrag]::MaxCols = [Math]::Min(8, $n)
+    [DeckGripDrag]::PadW = $script:BoxW - $script:CurCols * $cw; [DeckGripDrag]::PadH = $script:BoxH - $script:CurRows * $rh
+    Set-WindowAtLeast ([DeckGripDrag]::PadW + [Math]::Min(8, $n) * $cw + 70) ([DeckGripDrag]::PadH + $n * $rh + 70) }
+  # Let go: the nearest whole columns and rows that the tiles can fill; the box springs there from where it was let go.
+  [DeckGripDrag]::OnEnd = [Action[object]]{ param($d)
+    try {
+      $c = [int][Math]::Max(1, [Math]::Min([DeckGripDrag]::MaxCols, [Math]::Round(([double]$d[0] - [DeckGripDrag]::PadW) / [DeckGripDrag]::CW)))
+      $r = [int][Math]::Max(1, [Math]::Min([Math]::Ceiling($script:TileCount / $c), [Math]::Round(([double]$d[1] - [DeckGripDrag]::PadH) / [DeckGripDrag]::RH)))
+      $script:Settings.deckCols = $c; $script:Settings.deckRows = $r; Save-DeckSettings
+      $script:Shown = ''; Update-Deck
+      Start-BoxResize $script:BoxW $script:BoxH $true
+    } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) grip failed: $_" } }
+  [DeckGripDrag]::Attach($grip, $box, $script:BoxClip)
 
   function Open-Deck {
     if ($script:Docked -or $script:EdgeSide) { return }
@@ -1320,14 +1645,16 @@ public class DeckSpring : EasingFunctionBase {
   # Click the critter to open or close; drag it to move the deck. The drag is
   # our own (DeckEdge.ps1), so edges can pull it in like a magnet; dropped on
   # the taskbar it docks there, near an edge it sticks as the edge pill.
-  $avatar.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Start-BubblePress $e })
+  $avatar.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true
+      if ($script:Bell -and $script:Bell.IsVisible -and $script:Bell.IsMouseOver) { foreach ($d in @(Get-Agents | Where-Object { $_.status -eq 'done' })) { Set-Checked $d }; $script:BellCount = 0; Update-Bell; if ($script:UpdateDot) { try { Show-Chat 'update available' 'Click the version in the sidebar to update.' } catch {} }; $script:Shown = ''; Update-Deck; return }
+      Start-BubblePress $e })
   $avatar.Add_MouseMove({ param($s, $e) Move-Bubble $e })
   $avatar.Add_PreviewMouseLeftButtonUp({ param($s, $e) $e.Handled = $true; End-Bubble })
 
   # Right-click the bubble, or click "claude deck" in the open deck, for the
   # full window (Home, Agents, About, answer cards). It lives in DeckHome.ps1.
   . (Join-Path $Here 'DeckHome.ps1')
-  # The mic and talk panel, settings, the phone page, General and Troubleshoot.
+  # The talk panel, settings, the phone page, General and Troubleshoot.
   $script:TalkShown = $false
   $script:NeedIds = @()
   . (Join-Path $Here 'DeckTalk.ps1')
@@ -1412,7 +1739,7 @@ public class DeckSpring : EasingFunctionBase {
 
   $timer = New-Object System.Windows.Threading.DispatcherTimer
   $timer.Interval = [TimeSpan]::FromSeconds(2)
-  $timer.Add_Tick({ try { Update-Deck; Update-Ages; Update-Pages } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) refresh failed: $_" } })
+  $timer.Add_Tick({ if ([DeckTileDrag]::Active -or [DeckTileDrag]::Gliding -or [DeckGripDrag]::Active) { return }; try { Update-Deck; Invoke-BellNag; Update-Ages; Update-Pages } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) refresh failed: $_" } })
   $timer.Start()
   Update-Deck
 
@@ -1437,6 +1764,7 @@ public class DeckSpring : EasingFunctionBase {
   $frames.Interval = [TimeSpan]::FromMilliseconds([int]$Sheet.tickMs)
   $frames.Add_Tick({
     try {
+      if ([DeckTileDrag]::Active) { return }  # a tile is being dragged: give it every frame
       $script:Tick = ($script:Tick + 1) % 25
       $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
       for ($n = $script:Sprites.Count - 1; $n -ge 0; $n--) {
@@ -1446,6 +1774,14 @@ public class DeckSpring : EasingFunctionBase {
       $k = 0
       for ($i = $SheetTicks.Count - 1; $i -ge 0; $i--) { if ($SheetTicks[$i] -le $script:Tick) { $k = $i; break } }
       # The logo bubble plays whenever it is on screen.
+      if ($script:Bell -and $script:Bell.IsVisible -and $script:BadgeSheet) {  # the pill cycles red, pink, orange
+        $script:BellK = ($script:BellK + 1) % 24; $bt = $script:Bell.Tag; $ck = "$($bt.row)|$script:BellK"
+        if (-not $script:PillCache.ContainsKey($ck)) { $pc = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $script:BadgeSheet, (New-Object System.Windows.Int32Rect -ArgumentList ($script:BellK * 17), ($bt.row * 9), (4 * $bt.row + 9), 9); $pc.Freeze(); $script:PillCache[$ck] = $pc }
+        $bt.pill.Source = $script:PillCache[$ck]
+        if ($script:BellK -eq 0 -and (++$script:BellHop % 3) -eq 0) {  # hop about every 3.6 s
+          $hop = New-Object System.Windows.Media.Animation.DoubleAnimation 0, (-3 * $bt.u), (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(140)))
+          $hop.AutoReverse = $true; $he = New-Object System.Windows.Media.Animation.QuadraticEase; $he.EasingMode = 'EaseOut'; $hop.EasingFunction = $he
+          $bt.tr.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $hop) } }
       $bi = $script:BubbleImg
       if ($bi -and $bi.IsVisible -and $bi.Tag.shown -ne $k) { $bi.Source = Get-Frame $script:LogoRow $false $k; $bi.Tag.shown = $k }
       if (-not $script:Open -and -not $script:Docked -and -not $script:EdgeSide -and -not $homeWin.IsVisible) { return }
@@ -1460,7 +1796,7 @@ public class DeckSpring : EasingFunctionBase {
   # Show, not ShowDialog: a modal deck would disable the full window.
   $window.Add_Closed({
     $script:Quitting = $true
-    try { if ($script:MicOn) { [void](Stop-Mic $false) }; Stop-Phone } catch {}
+    try { Stop-Phone } catch {}
     try { $homeWin.Close() } catch {}
     $window.Dispatcher.InvokeShutdown()
   })

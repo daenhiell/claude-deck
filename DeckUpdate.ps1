@@ -37,7 +37,9 @@ function Start-UpdateCheck {
 function Update-UpdateUi {
   if ($script:UpdateBusy) { return }
   $i = Get-UpdateInfo
-  if ($i -and [int]$i.behind -gt 0) {
+  $up = [bool]($i -and [int]$i.behind -gt 0)
+  if ($up -ne $script:UpdateDot) { $script:UpdateDot = $up; Update-Bell }
+  if ($up) {
     $hw.Version.Text = 'update available - click'
     $hw.Version.Foreground = Get-Brush $NameInk
     $hw.Version.Cursor = 'Hand'
