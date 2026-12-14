@@ -10,7 +10,7 @@ const BEAT_MS = 15_000 // each session says "still here" this often
 const POLL_MS = 2_000 // the pane re-reads the deck this often
 const GONE_MS = 60_000 // no word for this long: the session closed
 const ASK_WAIT_S = 90 // how long a permission prompt waits for an answer from Claude Deck
-const SAY_MS = 1_500 // how often this chat looks for words sent from the deck's mic or the phone page
+const SAY_MS = 1_500 // how often this chat looks for messages sent from the deck's talk panel or the phone page
 const SAY_MAX_AGE = 120_000 // words older than this are dropped, not sent late
 
 const ORANGE = '#FF6A1A'
@@ -123,7 +123,8 @@ async function publish($: EngineInterface, patch: Partial<Agent>) {
     const usage = await $.session.usage()
     const ctx = usage.context
     contextPct = Math.round(ctx.percent ?? (ctx.tokens && ctx.window ? (ctx.tokens / ctx.window) * 100 : 0))
-    costUsd = usage.cost?.usd ?? costUsd    model = prettyModel(await $.session.model())
+    costUsd = usage.cost?.usd ?? costUsd
+    model = prettyModel(await $.session.model())
   } catch {
     // keep the last numbers
   }
@@ -275,11 +276,12 @@ async function askQuestion(
   return answered.r
 }
 
-// Talking to a chat from Claude Deck (user, 2026-12-03: "add a microphone
-// which I can talk to them"). The person speaks into the deck's mic (or types
-// on the phone page), picks this chat and presses send; the deck writes
-// %USERPROFILE%\.claude\claude-deck\say\<session id>.json and this chat sends
-// it as the person's prompt, once idle. Nothing is sent without that press.
+// Talking to a chat from Claude Deck: the person types in the deck's talk panel
+// (or on the phone page), picks this chat and presses send. Each send is its own
+// file, %USERPROFILE%\.claude\claude-deck\say\<session id>.<ms>-<rand>.json, so two
+// quick sends queue instead of overwriting (2026-12-14); the old single file
+// <session id>.json is still read. This chat sends the oldest one as the person's
+// prompt; nothing is sent without that press.
 let sayDir: string | undefined
 let saying = false
 let lastSay = ''
@@ -301,11 +303,16 @@ async function checkSay($: EngineInterface) {
   if (!me || !sayDir || saying) return
   saying = true
   try {
-    const file = `${sayDir}/${me.id}.json`
-    if (!(await $.fs.exists(file))) return
+    // Oldest waiting message first: queued names sort by their time stamp, the old single file comes after.
+    const mine = (await $.fs.list(sayDir))
+      .filter((e) => e.kind === 'file' && e.size > 0 && e.name.endsWith('.json') && e.name.startsWith(me.id + '.'))
+      .map((e) => e.name)
+      .sort()
+    if (!mine.length) return
+    const file = `${sayDir}/${mine[0]}`
     const raw = String(await $.fs.read(file)).replace(/^\uFEFF/, '').trim()
     if (!raw) return
-    // $.fs has no remove here: blank the file to mark it taken.
+    // $.fs has no remove here: blank the file to mark it taken (the deck deletes blank ones later).
     await $.fs.write(file, '')
     const msg = JSON.parse(raw) as { n?: unknown; text?: unknown; at?: unknown }
     const n = typeof msg.n === 'string' ? msg.n : ''

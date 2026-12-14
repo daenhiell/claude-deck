@@ -17,7 +17,7 @@ $SettingsFile = Join-Path $DeckDir 'settings.json'
 $PhoneState = Join-Path $DeckDir 'phone.json'
 $PhoneDevices = Join-Path $DeckDir 'phone-devices.json'
 $Python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
-if (-not (Test-Path $Python)) { $Python = 'python.exe' }
+if (-not (Test-Path $Python)) { $Python = $(try { (Get-Command python.exe -ErrorAction Stop).Source } catch { 'python.exe' }) }
 if (-not (Test-Path $SayDir)) { [void](New-Item -ItemType Directory -Path $SayDir -Force) }
 
 # ---- Settings ----------------------------------------------------------------
@@ -34,7 +34,8 @@ function Get-DeckSettings {
 }
 
 function Save-DeckSettings {
-  try { [IO.File]::WriteAllText($SettingsFile, ($script:Settings | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))) }
+  # Temp file then move: a crash mid-write must not leave half a settings.json (that silently resets everything).
+  try { [IO.File]::WriteAllText("$SettingsFile.tmp", ($script:Settings | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))); Move-Item -LiteralPath "$SettingsFile.tmp" -Destination $SettingsFile -Force }
   catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) settings save failed: $_" }
 }
 
@@ -47,9 +48,13 @@ function Send-Say([string]$id, [string]$text) {
   $text = $text.Trim()
   if (-not $text -or $text.Length -gt 4000) { return $false }
   try {
-    $file = Join-Path $SayDir "$id.json"
+    # One file per message (<id>.<ms>-<rand>.json) so quick sends queue instead of overwriting each other;
+    # the mod takes the oldest first and blanks it, and blank ones older than 10 min are cleared here.
+    $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    Get-ChildItem $SayDir -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 0 -and $_.LastWriteTime -lt (Get-Date).AddMinutes(-10) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    $file = Join-Path $SayDir ("$id.{0}-{1}.json" -f $ms, ([guid]::NewGuid().ToString('N').Substring(0, 6)))
     $tmp = "$file.tmp"
-    $msg = [ordered]@{ n = [guid]::NewGuid().ToString('N'); text = $text; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); from = 'deck' }
+    $msg = [ordered]@{ n = [guid]::NewGuid().ToString('N'); text = $text; at = $ms; from = 'deck' }
     [IO.File]::WriteAllText($tmp, ($msg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $file -Force
     return $true
@@ -105,11 +110,13 @@ function Update-TalkChats {
     $none.Text = 'no chats running'; $none.Foreground = Get-Brush $Gray; $none.FontSize = 11; $none.Margin = '0,0,0,6'
     [void]$talkChats.Children.Add($none)
     $script:TalkTo = ''
+    Set-TalkSendable
     return
   }
   if (-not ($list | Where-Object { [string]$_.id -eq $script:TalkTo })) {
-    $pick = @(@($list | Where-Object { $_.status -eq 'needs' }) + @($list))[0]
-    $script:TalkTo = [string]$pick.id
+    # The picked chat left while you typed: make you pick again instead of sending it to another chat.
+    if ($script:TalkTo) { $script:TalkTo = ''; Set-TalkState 'that chat is gone, pick another' $Orange }
+    elseif (-not $talkBox.Text.Trim()) { $script:TalkTo = [string](@(@($list | Where-Object { $_.status -eq 'needs' }) + @($list))[0]).id }
   }
   foreach ($a in $list) {
     $on = ([string]$a.id -eq $script:TalkTo)
@@ -127,9 +134,12 @@ function Update-TalkChats {
     $chip.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; $script:TalkTo = [string]$s.Tag; Update-TalkChats; Set-TalkSendable })
     [void]$talkChats.Children.Add($chip)
   }
+  Set-TalkSendable
 }
 
 function Show-Talk {
+  # Docked on the taskbar or an edge the deck window is hidden, so the panel would open where no one sees it.
+  if ($script:Docked -or $script:EdgeSide) { Show-Chat 'talk' 'undock the deck first (drag it off the taskbar or edge)'; return }
   if (-not $script:Open) { Open-Deck }
   Hide-Chat
   Set-TalkPlace
@@ -176,7 +186,7 @@ $talkClose.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Hi
 function Get-PromptMatches([string]$typed) {
   $f = Join-Path $Here 'prompts.json'
   if (-not (Test-Path -LiteralPath $f)) { return @() }
-  try { $p = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { return @() }
+  try { $p = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return @() }
   $q = $typed.TrimStart('/').Trim().ToLower()
   return @($p.PSObject.Properties | Where-Object { $_.Name.ToLower().StartsWith($q) })
 }
@@ -261,6 +271,7 @@ function Invoke-DeckAlert([string]$kind, [string]$label, [bool]$force = $false) 
     if ($force -or $script:Settings.sound) {
       $file = [string]$script:Settings[$(if ($kind -eq 'needs') { 'soundNeeds' } else { 'soundDone' })]
       if ($file -and (Test-Path -LiteralPath $file)) {
+        if ($script:AlertPlayers[$kind]) { $script:AlertPlayers[$kind].Close() }
         $mp = New-Object System.Windows.Media.MediaPlayer
         $mp.Open((New-Object System.Uri $file)); $mp.Volume = 1.0; $mp.Play()
         $script:AlertPlayers[$kind] = $mp
@@ -452,7 +463,8 @@ function Add-NotifyPanel($g) {
       $psi.Arguments = "-I -c `"import segno,sys; segno.make(sys.argv[1], error='m').save(sys.argv[2], scale=6, border=2, dark='#000000', light='#ffffff')`" `"$url`" `"$png`""
       $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
       $p = [System.Diagnostics.Process]::Start($psi)
-      if ($p.WaitForExit(8000) -and $p.ExitCode -eq 0 -and (Test-Path $png)) {
+      if (-not $p.WaitForExit(8000)) { try { $p.Kill() } catch {} }
+      elseif ($p.ExitCode -eq 0 -and (Test-Path $png)) {
         $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
         $bmp.BeginInit(); $bmp.CacheOption = 'OnLoad'; $bmp.CreateOptions = 'IgnoreImageCache'; $bmp.UriSource = New-Object System.Uri $png; $bmp.EndInit(); $bmp.Freeze()
         $qr.Source = $bmp; [void]$sp.Children.Add($qr)
@@ -604,7 +616,7 @@ function Build-Trouble {
   $modOk = Test-Path (Join-Path $env:USERPROFILE '.claude\mods\session-deck\hooks\register.tsx')
   $ans = @(Get-ChildItem $AnswerDir -Filter *.json -ErrorAction SilentlyContinue).Count
   $say = @(Get-ChildItem $SayDir -Filter *.json -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 }).Count
-  $py = Test-Path $Python
+  $py = [bool](Get-Command $Python -ErrorAction SilentlyContinue)
   $ph = Get-PhoneInfo
   Add-CheckRow $t 'deck' "running, pid $PID" $true
   Add-CheckRow $t 'chats' "$($list.Count) live, from $($files.Count) store file(s)" ($files.Count -gt 0)

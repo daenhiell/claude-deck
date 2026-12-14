@@ -32,7 +32,8 @@ def git(repo, *args, timeout=30):
                            creationflags=NOWIN)
     except (OSError, subprocess.TimeoutExpired) as ex:
         return 1, str(ex)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    # Parse stdout only on success: a git warning on stderr would break int() in check().
+    return r.returncode, (r.stdout if r.returncode == 0 else r.stdout + r.stderr).strip()
 
 
 def state_path(repo):

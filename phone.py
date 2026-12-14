@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if getattr(ip, "ipv4_mapped", None):
             ip = ip.ipv4_mapped
-        return ip.is_private or ip.is_loopback
+        return (ip.is_private or ip.is_loopback) and host_ok(self.headers.get("Host") or "")
 
     def key_ok(self):
         m = re.search(r"(?:^|;\s*)deck=([A-Za-z0-9_-]{20,})", self.headers.get("Cookie") or "")
@@ -306,6 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 p = os.path.join(DECK, name)
                 if not os.path.exists(p): p = os.path.join(DECK, "starter", name)   # downloaded copies: the starter art
+                if not os.path.exists(p) and name == "icon-512.png": p = os.path.join(DECK, "starter", "logo.png")
                 with open(p, "rb") as f:
                     return self.reply(200, f.read(), "image/png" if name.endswith(".png") else "application/json")
             except OSError:
@@ -425,8 +426,10 @@ class Handler(BaseHTTPRequestHandler):
         if chat.get("kind") in ("agy", "codex"):
             return self.reply(409, {"error": "Antigravity and Codex chats are view only."})
         os.makedirs(SAY, exist_ok=True)
-        msg = {"n": uuid.uuid4().hex, "text": text.strip(), "at": int(time.time() * 1000), "from": "phone"}
-        write_json(os.path.join(SAY, chat_id + ".json"), msg)
+        now = int(time.time() * 1000)
+        msg = {"n": uuid.uuid4().hex, "text": text.strip(), "at": now, "from": "phone"}
+        # One file per message, same queue as the deck's talk panel (<id>.<ms>-<rand>.json, oldest sent first).
+        write_json(os.path.join(SAY, f"{chat_id}.{now}-{secrets.token_hex(3)}.json"), msg)
         return self.reply(200, {"ok": True})
 
 
@@ -451,6 +454,23 @@ def notify_settings():
     if not server.startswith("https://"):
         return None
     return {"server": server, "topic": topic, "titles": bool(s.get("notifyTitles"))}
+
+
+def host_ok(host):
+    """The page is opened by address (http://<pc ip>:port/) or localhost, never by a name. Refusing every other
+    Host stops DNS rebinding: a web page whose name points at this PC would otherwise pass the private-IP check."""
+    h = host.strip().lower()
+    if h.startswith("["):
+        h = h[1:h.find("]")] if "]" in h else ""
+    elif h.count(":") == 1:
+        h = h.split(":")[0]
+    if h == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        return False
 
 
 def lan_ip():
@@ -496,6 +516,7 @@ def send_push(cfg, title, body, tags, prio, click):
 
 def notify_loop():
     seen = None  # id -> status; None until the first look, so chats already done at start don't ping
+    failed = False
     while True:
         time.sleep(3)
         try:
@@ -508,10 +529,14 @@ def notify_loop():
                     title, body, tags, prio, cid = push_text(events, cfg["titles"])
                     ip = lan_ip()
                     click = f"http://{ip}:{args.port}/" + (f"#/chat/{cid}" if cid else "") if ip else ""
+                    seen = {k: v[0] for k, v in now.items()}   # first: a failed push is not retried every 3 s
                     send_push(cfg, title, body, tags, prio, click)
             seen = {k: v[0] for k, v in now.items()}
-        except Exception as e:  # a failed push must not stop the page
-            write_note(f"push failed: {e}")
+            failed = False
+        except Exception as e:  # a failed push must not stop the page; log once per outage, not every 3 s
+            if not failed:
+                write_note(f"push failed: {e}")
+            failed = True
 
 
 def write_note(msg):
