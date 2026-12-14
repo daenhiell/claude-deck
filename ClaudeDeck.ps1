@@ -163,7 +163,7 @@ public static class DeckGripDrag {
   // Set by OnStart: box padding around the tiles, one column / row in DIPs, how many tiles, most columns.
   public static double PadW, PadH, CW = 120, RH = 116;
   public static int Count = 1, MaxCols = 4;
-  static Point at; static double w0, h0, w, h;
+  static Point at; static double w0, h0, w, h; static bool moved;
   static FrameworkElement box; static RectangleGeometry clip;
   public static void Attach(FrameworkElement grip, FrameworkElement b, RectangleGeometry c) {
     grip.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
@@ -172,19 +172,21 @@ public static class DeckGripDrag {
       if (OnStart != null) OnStart(null);
       box.BeginAnimation(FrameworkElement.WidthProperty, null); box.BeginAnimation(FrameworkElement.HeightProperty, null);
       clip.BeginAnimation(RectangleGeometry.RectProperty, null);
-      w0 = w = box.ActualWidth; h0 = h = box.ActualHeight; at = Screen(grip, e);
+      w0 = w = box.ActualWidth; h0 = h = box.ActualHeight; at = Screen(grip, e); moved = false;
       grip.CaptureMouse();
     };
     grip.PreviewMouseMove += delegate(object s, MouseEventArgs e) {
       if (!Active) return;
       Point p = Screen(grip, e);
+      if (!moved && Math.Abs(p.X - at.X) + Math.Abs(p.Y - at.Y) < 4) return;
+      moved = true;
       double rawW = w0 - (p.X - at.X), rawH = h0 + (p.Y - at.Y);
       // The limits follow the tiles (user, 2026-12-14): no wider than all tiles in one row, no taller than the
       // rows those columns need; past a limit the box only gives a little, like a rubber band.
       int cols = (int)Math.Max(1, Math.Min(MaxCols, Math.Round((rawW - PadW) / CW)));
       int rows = (int)Math.Ceiling(Count / (double)cols);
       w = Rubber(rawW, PadW + CW, PadW + MaxCols * CW);
-      h = Rubber(rawH, PadH + RH, PadH + rows * RH);
+      h = Rubber(rawH, PadH + rows * RH, PadH + rows * RH);   // height = the rows the columns need, so no chat is ever cut off
       box.Width = w; box.Height = h; clip.Rect = new Rect(0, 0, w, h);
     };
     grip.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (Active) { e.Handled = true; Finish(grip); } };
@@ -203,7 +205,7 @@ public static class DeckGripDrag {
   }
   static void Finish(FrameworkElement grip) {
     Active = false; grip.ReleaseMouseCapture();
-    if (OnEnd != null) OnEnd(new double[] { w, h });
+    if (OnEnd != null) OnEnd(new double[] { w, h, moved ? 1 : 0 });
   }
 }
 "@
@@ -428,7 +430,8 @@ public static class DeckGripDrag {
         $since = $(if ($old -and [string]$old.status -eq $st) { [double]$old.since } else { $mt })
         $c = [ordered]@{ id = $d.Name; kind = 'agy'; label = $(if ($label) { $label } else { 'Antigravity chat' }); labelFrom = 'transcript'
           status = $st; activity = $st; model = $model; cwd = ''; startedAt = $(if ($old) { [double]$old.startedAt } else { $mt }); since = $since; updatedAt = $mt; contextPct = 0 }
-        [IO.File]::WriteAllText($card, ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText("$card.deck-tmp", ($c | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath "$card.deck-tmp" -Destination $card -Force
       } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) agy sync $($d.Name): $_" }
     }
   }
@@ -447,8 +450,7 @@ public static class DeckGripDrag {
       $f = Join-Path $CodexHome $_; if (Test-Path $f) { (Get-Item $f).LastWriteTimeUtc.Ticks } }) -join ','
     if ($stamp -eq $script:CodexStamp) { return }
     if ($script:CodexProc -and -not $script:CodexProc.HasExited) { return }
-    $script:CodexStamp = $stamp
-    try { $script:CodexProc = Start-DeckPy @((Join-Path $Here 'codex_sync.py')) $false }
+    try { $script:CodexProc = Start-DeckPy @((Join-Path $Here 'codex_sync.py')) $false; $script:CodexStamp = $stamp }
     catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) codex sync: $_" }
   }
 
@@ -498,7 +500,7 @@ public static class DeckGripDrag {
     if (Test-Path $agyDir) {
       foreach ($file in Get-ChildItem $agyDir -Filter '*.json' -ErrorAction SilentlyContinue) {
         try { $a = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { continue }
-        if (-not $a.id -or ($now - [double]$a.updatedAt) -gt $AgyGoneMs) { continue }
+        if (-not $a.id -or ($now - [double]$a.updatedAt) -gt $AgyGoneMs) { if ($a.id) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue }; continue }
         if ([string]$a.status -eq 'working' -and ($now - [double]$a.updatedAt) -gt $AgyQuietMs) { $a.status = 'done'; $a.activity = 'done'; $a.since = [double]$a.updatedAt }
         if ([string]$a.kind -eq 'agy' -and [string]$a.status -eq 'done' -and [double]$script:AgyFrontAt -gt ([double]$a.since + 1500)) { $a.status = 'idle'; $a.activity = 'idle' }
         $since = [double]$a.since
@@ -601,7 +603,8 @@ public static class DeckGripDrag {
       $json = Get-Content $a._file -Raw -Encoding UTF8 | ConvertFrom-Json
       # An Antigravity card is its own file; a Claude card is one key of the mod's store.
       $card = $(if ([string]$a.kind -in 'agy', 'codex') { $json } else { $json.PSObject.Properties[$a._key].Value })
-      if ($card -and $card.status -eq 'done') {
+      # Codex/Antigravity cards still saying 'working' but shown done after going quiet clear too.
+      if ($card -and ($card.status -eq 'done' -or ([string]$a.kind -in 'agy', 'codex' -and [string]$a.status -eq 'done'))) {
         $card.status = 'idle'
         $card.activity = 'checked'
         $tmp = $a._file + '.deck-tmp'
@@ -923,8 +926,9 @@ public static class DeckGripDrag {
   <Grid>
     <Grid x:Name="Box" Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0" ClipToBounds="True">
       <Rectangle x:Name="BoxBg" Fill="#0B0B0B" Stroke="#262626" StrokeThickness="1"/>
-      <DockPanel x:Name="Body" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6,4,6,6" Opacity="0" Visibility="Hidden">
-        <DockPanel DockPanel.Dock="Top" Height="36" Margin="2,0,46,4" LastChildFill="False">
+      <!-- Slim box (user, 2026-12-14: "pls slimmer", the whole box): 3 px around the tiles, 1 px gaps. -->
+      <DockPanel x:Name="Body" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="3,4,3,3" Opacity="0" Visibility="Hidden">
+        <DockPanel DockPanel.Dock="Top" Height="36" Margin="1,0,44,4" LastChildFill="False">
           <!-- The button to the full window (user, 2026-12-03: the features
                have to show from here): Home, Agents, the answer cards.
                One button look, with a hover (user, 2026-12-07: "maganda, malinis"). -->
@@ -937,9 +941,9 @@ public static class DeckGripDrag {
             </Border>
             <!-- The Mic button was removed (user, 2026-12-14: "remove mic"). -->
           </StackPanel>
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
             <TextBlock x:Name="Counts" Foreground="#8D8D8D" FontSize="11" VerticalAlignment="Center"/>
-            <Border x:Name="CloseBox" Style="{StaticResource BtnGhost}" Margin="10,0,0,0" Width="24" Padding="0" ToolTip="Close the deck">
+            <Border x:Name="CloseBox" Style="{StaticResource BtnGhost}" Margin="4,0,0,0" Width="22" Padding="0" ToolTip="Close the deck">
               <TextBlock x:Name="CloseButton" Foreground="#9A9A9A" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
             </Border>
           </StackPanel>
@@ -954,8 +958,9 @@ public static class DeckGripDrag {
           Cursor="Hand" ToolTip="Click to open or close, drag to move">
       <Border Background="#181818" BorderBrush="#262626" BorderThickness="2"/>
       <Canvas x:Name="AvatarArt" Width="36" Height="20"/>
-      <!-- Square badge with how many chats need you; hidden at zero. -->
-      <Border x:Name="Badge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-8,-8,0"
+      <!-- Square badge with how many chats need you; hidden at zero. Top-left, so the red done badge
+           (top-right, the user's pick) never covers it (2026-12-14). -->
+      <Border x:Name="Badge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-8,-8,0,0"
               MinWidth="20" Height="20" Padding="4,0" Background="#FF5A0A" BorderBrush="#0C0C0C" BorderThickness="2"
               Visibility="Collapsed">
         <TextBlock x:Name="BadgeText" Foreground="#0A0A0A" FontWeight="Bold" FontSize="11"
@@ -1054,8 +1059,11 @@ public static class DeckGripDrag {
     try {
       $me = [int]$r[0]; $at = [int]$r[1]
       if ($me -ne $at) {
-        $ids = New-Object System.Collections.ArrayList
-        foreach ($row in $tiles.Children) { foreach ($t in $row.Children) { [void]$ids.Add([string]$t.Tag.id) } }
+        $ids = New-Object System.Collections.ArrayList; $zz = New-Object System.Collections.ArrayList
+        foreach ($row in $tiles.Children) { foreach ($t in $row.Children) { [void]$ids.Add([string]$t.Tag.id); [void]$zz.Add([bool]$t.Tag._sleeping) } }
+        # Awake tiles always sort first, so a drop across the line would only snap back: keep it in its own group.
+        $na = @($zz | Where-Object { -not $_ }).Count
+        $at = $(if ($zz[$me]) { [Math]::Max($at, $na) } else { [Math]::Min($at, $na - 1) })
         $id = $ids[$me]; $ids.RemoveAt($me); $ids.Insert($at, $id)
         $script:Settings.tileOrder = @($ids); Save-DeckSettings
       }
@@ -1190,7 +1198,7 @@ public static class DeckGripDrag {
         $f = Get-ChildItem $root -Recurse -Depth 2 -Filter "$cli.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($f) { break }
       }
-      $f = Get-Item -LiteralPath $fp
+      if (-not $f) { return '' }
       $c = $script:SaidCache[$cli]
       if ($c -and $c.mtime -eq $f.LastWriteTimeUtc.Ticks) { return $c.text }
       $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
@@ -1288,8 +1296,14 @@ public static class DeckGripDrag {
     }
     $counts.Text = $(if ($parts.Count) { $parts -join " $Dot " } else { 'all idle' })
     $needN = & $n 'needs'
-    $badgeText.Text = "$needN"
-    $badge.Visibility = $(if ($needN -gt 0) { 'Visible' } else { 'Collapsed' })
+    $badge.Visibility = 'Collapsed'   # replaced by the orange pixel pill (2026-12-14)
+    if ($script:NeedPill) {
+      $nt = $script:NeedPill.Tag
+      Set-PillText $nt $(if ($needN -gt 99) { '99+' } else { [string]$needN })
+      $script:NeedPill.Visibility = $(if ($needN -gt 0) { 'Visible' } else { 'Collapsed' })
+      if ($needN -gt $nt.n) { Start-BellPop $script:NeedPill }
+      $nt.n = $needN
+    }
     Set-Characters $list
     Write-PhoneView $list
     # Balanced rows of up to 4 (user, 2026-12-09: "pantay-pantay", no empty slots): 5 chats are
@@ -1305,9 +1319,10 @@ public static class DeckGripDrag {
     $tl = @($tl)
     $script:TileCount = $tl.Count; $script:CurCols = $cols
     $allRows = [Math]::Max(1, [Math]::Ceiling($tl.Count / $cols))
-    $script:CurRows = $(if ([int]$script:Settings.deckRows -gt 0) { [Math]::Min([int]$script:Settings.deckRows, $allRows) } else { $allRows })
-    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 3 } else { 2 })
-    if ($tileScroll) { $tileScroll.MaxHeight = $(if ([int]$script:Settings.deckRows -gt 0) { $script:CurRows * ($TH + 2 * $tm) + 1 } else { 700 * [double]$script:Settings.deckSize }) }
+    # Every chat always shows (user, 2026-12-14: chat panes must not disappear when stretched): rows follow the columns.
+    $script:CurRows = $allRows
+    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 2 } else { 1 })
+    if ($tileScroll) { $tileScroll.MaxHeight = [double]::PositiveInfinity }
     $rowPanel = $null
     for ($i = 0; $i -lt $tl.Count; $i++) {
       if ($i % $cols -eq 0) {
@@ -1345,7 +1360,6 @@ public static class DeckGripDrag {
     # gone once all are opened). Outside the Booted check so the first pass after a restart counts too.
     $bc = @($list | Where-Object { $_.status -eq 'done' }).Count
     $tf = Join-Path $Here 'bell-test.txt'; if (Test-Path $tf) { $bc = [int](Get-Content $tf -Raw) }  # test: force a count
-    if ($bc -ne $script:BellCount) { Add-Content -Path $Log -Value "$(Get-Date -Format s) bell $($script:BellCount) -> $bc" }
     $script:BellCount = $bc; if ($script:Bell) { Update-Bell }
 
     # The bubble (General > Chat bubble); not over the talk panel.
@@ -1384,19 +1398,8 @@ public static class DeckGripDrag {
   } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) bubble logo failed: $_" }
   # Done badge (user, 2026-12-14): a red pixel count of finished chats on the logo; it stays until they are opened
   # or the badge is clicked. (The bell picture above it was dropped, so bell.png is no longer needed.)
-  $script:BellCount = 0; $script:BellHop = 0; $script:UpdateDot = $false; $script:BellK = 0; $script:Bell = $null; 
+  $script:BellCount = 0; $script:BellHop = 0; $script:UpdateDot = $false; $script:BellK = 0; $script:Bell = $null; $script:NeedPill = $null; 
   try {
-    $bell = New-Object System.Windows.Controls.Grid
-    $bell.Width = 30; $bell.Height = 26; $bell.HorizontalAlignment = 'Right'; $bell.VerticalAlignment = 'Top'; $bell.Margin = '0,-14,-10,0'
-    $bell.Cursor = 'Hand'; $bell.ToolTip = 'Tapos na tasks. Click to clear'; $bell.Visibility = 'Collapsed'
-    $bi2 = New-Object System.Windows.Controls.Image; $bi2.Width = 24; $bi2.Height = 20; $bi2.Stretch = 'Fill'
-    $bi2.HorizontalAlignment = 'Left'; $bi2.VerticalAlignment = 'Bottom'
-    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($bi2, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
-    [void]$bell.Children.Add($bi2)
-    # Pixel badge (user, 2026-12-14: pixel like before, but smaller): a pill from badge.png (rows = 1/2/3
-    # characters, 24 colour frames) with digits.png glyphs on top, drawn at 2x; make_badge_sheet.py makes both.
-    # Exactly the first look (user, 2026-12-14: 'must be exactly like this'): 2x, on the logo's top-right corner.
-    $bi2.Visibility = 'Collapsed'
     $u = 2.0
     $script:BadgeSheet = $null; $script:DigitSheet = $null; $script:PillCache = @{}
     foreach ($nm in 'badge', 'digits') {
@@ -1404,26 +1407,37 @@ public static class DeckGripDrag {
       $im.BeginInit(); $im.UriSource = New-Object System.Uri (Join-Path $Here "$nm.png"); $im.CacheOption = 'OnLoad'; $im.EndInit(); $im.Freeze()
       if ($nm -eq 'badge') { $script:BadgeSheet = $im } else { $script:DigitSheet = $im }
     }
-    # Not $badge: that name is the XAML needs-you badge, and Update-Deck would collapse this one.
-    $pillBox = New-Object System.Windows.Controls.Canvas; $pillBox.Height = 9 * $u; $pillBox.HorizontalAlignment = 'Left'
-    $pillImg = New-Object System.Windows.Controls.Image; $pillImg.Height = 9 * $u; $pillImg.Stretch = 'Fill'
-    $digits = New-Object System.Windows.Controls.Canvas
-    [void]$pillBox.Children.Add($pillImg); [void]$pillBox.Children.Add($digits)
-    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($pillBox, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
-    [void]$bell.Children.Add($pillBox)
-    $bell.Width = 34; $bell.Height = 9 * $u; $bell.Margin = '0'
-    # Effects (user, 2026-12-14: 'bigyan mo ng effect'): a springy pop when the count goes up, a small hop while it waits.
-    $bsc = New-Object System.Windows.Media.ScaleTransform 1, 1; $btr = New-Object System.Windows.Media.TranslateTransform 0, 0
-    $bgr = New-Object System.Windows.Media.TransformGroup; $bgr.Children.Add($bsc); $bgr.Children.Add($btr)
-    $bell.RenderTransform = $bgr; $bell.RenderTransformOrigin = '0.5,0.5'
-    $bell.Tag = @{ img = $bi2; box = $pillBox; pill = $pillImg; digits = $digits; u = $u; row = 0; text = ''; n = 0; sc = $bsc; tr = $btr }
-    [void]$avatar.Children.Add($bell)
+    # One pixel pill: badge.png pill (rows base..base+2 = 1/2/3 characters) with digits.png on top, drawn at 2x,
+    # a springy pop and a small hop. Done = red rows 0-2 at the logo's top-right; needs-you = orange rows 3-5 at
+    # its top-left (user, 2026-12-14: the needs badge looks like the done pill, orange, and both show at once).
+    function New-PixelPill([string]$side, [int]$base) {
+      $g = New-Object System.Windows.Controls.Grid
+      $g.HorizontalAlignment = $side; $g.VerticalAlignment = 'Top'; $g.Visibility = 'Collapsed'
+      # Not $badge for the box: that name is the old XAML needs-you badge.
+      $box = New-Object System.Windows.Controls.Canvas; $box.Height = 9 * $u; $box.HorizontalAlignment = 'Left'
+      $img = New-Object System.Windows.Controls.Image; $img.Height = 9 * $u; $img.Stretch = 'Fill'
+      $dg = New-Object System.Windows.Controls.Canvas
+      [void]$box.Children.Add($img); [void]$box.Children.Add($dg)
+      [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($box, [System.Windows.Media.BitmapScalingMode]::NearestNeighbor)
+      [void]$g.Children.Add($box)
+      $g.Width = 34; $g.Height = 9 * $u; $g.Margin = '0'
+      $sc = New-Object System.Windows.Media.ScaleTransform 1, 1; $tr = New-Object System.Windows.Media.TranslateTransform 0, 0
+      $gr = New-Object System.Windows.Media.TransformGroup; $gr.Children.Add($sc); $gr.Children.Add($tr)
+      $g.RenderTransform = $gr; $g.RenderTransformOrigin = '0.5,0.5'
+      $g.Tag = @{ box = $box; pill = $img; digits = $dg; u = $u; base = $base; row = 0; text = ''; n = 0; bc = 0; sc = $sc; tr = $tr; owner = $g }
+      [void]$avatar.Children.Add($g)
+      return $g
+    }
+    $bell = New-PixelPill 'Right' 0
+    $bell.Cursor = 'Hand'; $bell.ToolTip = 'Tapos na tasks. Click to clear'
     $script:Bell = $bell
+    $script:NeedPill = New-PixelPill 'Left' 3
+    $script:NeedPill.ToolTip = 'Chats that need you'
   } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) bell failed: $_" }
-  function Start-BellPop {  # the badge grows from small with a springy overshoot
+  function Start-BellPop($pill = $script:Bell) {  # the badge grows from small with a springy overshoot
     $pop = New-Object System.Windows.Media.Animation.DoubleAnimation 0.3, 1, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(420)))
     $pe = New-Object System.Windows.Media.Animation.ElasticEase; $pe.Oscillations = 2; $pe.Springiness = 4; $pe.EasingMode = 'EaseOut'; $pop.EasingFunction = $pe
-    $sc = $script:Bell.Tag.sc
+    $sc = $pill.Tag.sc
     $sc.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $pop); $sc.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $pop)
   }
   # Nag (user, 2026-12-14: if it is not clicked for a long time it should chat 'hey', with an effect): 3 min after the
@@ -1433,24 +1447,20 @@ public static class DeckGripDrag {
   $script:AvatarShake = New-Object System.Windows.Media.TranslateTransform 0, 0
   $avatar.RenderTransform = $script:AvatarShake
   function Invoke-BellNag {
-    if (-not $script:NagAt -or (Get-Date) -lt $script:NagAt -or -not $script:Bell -or -not $script:Bell.IsVisible) { return }
+    if (-not $script:NagAt -or (Get-Date) -lt $script:NagAt -or -not $script:Bell -or -not $script:Bell.IsVisible -or $script:BellCount -le 0) { return }
     $script:NagAt = (Get-Date).AddMinutes(5)
-    $n = $script:Bell.Tag.n
-    $lines = @("$n tapos na, silip ka naman", 'psst... naghihintay sila sayo', 'yoo, tapos na kami dito', 'hello? may tapos na oh', "bro, $n chat ready na")
+    $n = $script:BellCount
+    $lines = @("$n tapos na, silip ka naman", 'psst... naghihintay sila sayo', 'yoo, tapos na kami dito', 'hello? may tapos na oh', "bro, $n chat ready na", 'yohoo dito ang tingin')
     $shake = New-Object System.Windows.Media.Animation.DoubleAnimation -3, 3, (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(60)))
     $shake.AutoReverse = $true; $shake.RepeatBehavior = New-Object System.Windows.Media.Animation.RepeatBehavior 5; $shake.FillBehavior = 'Stop'
     $script:AvatarShake.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $shake)
     Start-BellPop
     Invoke-DeckAlert 'done' 'nag'
-    Show-Chat 'hey!' ($lines | Get-Random)
+    Show-ChatTyping 'hey!' ($lines | Get-Random)
   }
-  function Update-Bell {
-    if (-not $script:Bell) { return }
-    $t = $script:Bell.Tag
-    # An available Deck update counts as one more notification (user, 2026-12-14); Update-UpdateUi sets UpdateDot.
-    $n = $script:BellCount + $(if ($script:UpdateDot) { 1 } else { 0 })
-    $txt = $(if ($n -gt 99) { '99+' } else { [string]$n })
-    if ($txt -ne $t.text -and $script:DigitSheet) {
+  # The pill's digits (3x5 glyphs at 2x) and width for a count text; row = 1, 2 or 3 characters.
+  function Set-PillText($t, [string]$txt) {
+    if ($txt -eq $t.text -or -not $script:DigitSheet) { return }
       $t.text = $txt; $t.row = [math]::Min($txt.Length, 3) - 1; $u = $t.u
       $t.digits.Children.Clear()
       for ($i = 0; $i -lt $txt.Length; $i++) {
@@ -1461,13 +1471,22 @@ public static class DeckGripDrag {
         [void]$t.digits.Children.Add($di)
       }
       $t.pill.Width = (4 * $txt.Length + 5) * $u; $t.box.Width = $t.pill.Width
-      $script:Bell.Width = $t.pill.Width  # bell is right-aligned, so the pill hugs the logo's top-right (user's pick)
-    }
+      $t.owner.Width = $t.pill.Width  # aligned to its side, so the pill hugs that corner of the logo
+  }
+  function Update-Bell {
+    if (-not $script:Bell) { return }
+    $t = $script:Bell.Tag
+    # An available Deck update counts as one more notification (user, 2026-12-14); Update-UpdateUi sets UpdateDot.
+    $n = $script:BellCount + $(if ($script:UpdateDot) { 1 } else { 0 })
+    $txt = $(if ($n -gt 99) { '99+' } else { [string]$n })
+    Set-PillText $t $txt
     $script:Bell.ToolTip = $(if ($script:UpdateDot) { 'Update available + tapos na tasks. Click to clear tasks' } else { 'Tapos na tasks. Click to clear' })
     $script:Bell.Visibility = $(if ($n -gt 0) { 'Visible' } else { 'Collapsed' })
-    if ($n -gt $t.n) { Start-BellPop; $script:NagAt = (Get-Date).AddMinutes(3) }
-    if ($n -eq 0) { $script:NagAt = $null }
-    $t.n = $n
+    if ($n -gt $t.n) { Start-BellPop }
+    # The nag counts finished chats only; an available update alone never nags.
+    if ($script:BellCount -gt [int]$t.bc) { $script:NagAt = (Get-Date).AddMinutes(3) }
+    if ($script:BellCount -le 0) { $script:NagAt = $null }
+    $t.n = $n; $t.bc = $script:BellCount
   }
   Update-Bell  # the deck's first pass can run before the badge exists
   $script:Spring = New-Object DeckSpring
@@ -1545,7 +1564,7 @@ public static class DeckGripDrag {
     foreach ($n in 'HomeText', 'Counts') { $window.FindName($n).Visibility = $v }
     $window.FindName('HomeIcon').Visibility = $iv
     $window.FindName('HomeLink').Padding = $(if ($on) { '7,0' } else { '11,0' })
-    $window.FindName('CloseBox').Margin = $(if ($on) { '4,0,0,0' } else { '10,0,0,0' })
+    $window.FindName('CloseBox').Margin = $(if ($on) { '2,0,0,0' } else { '4,0,0,0' })
   }
 
   # Deck size (user, 2026-12-03: "make me able to customize its size"):
@@ -1557,7 +1576,7 @@ public static class DeckGripDrag {
     if ($k -lt 0.5 -or $k -gt 2) { $k = 1 }
     $script:TileScale.ScaleX = $k; $script:TileScale.ScaleY = $k
     Set-HeaderCompact ($k -lt 0.7)
-    $tileScroll.MaxHeight = 700 * $k
+    $tileScroll.MaxHeight = [double]::PositiveInfinity   # every chat shows; no cap that could cut a row off
     if ($tiles.Children.Count -eq 0) { return }
     $script:Shown = ''; Update-Deck
     $oldW = $script:BoxW; $oldH = $script:BoxH
@@ -1604,7 +1623,7 @@ public static class DeckGripDrag {
   # Tell the grip the tile grid (padding, one column/row, how many tiles) and make room for the biggest box first,
   # so the window never resizes mid-drag.
   [DeckGripDrag]::OnStart = [Action[object]]{ param($x)
-    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 3 } else { 2 }); $k = $script:TileScale.ScaleX
+    $tm = $(if ([double]$script:Settings.deckSize -lt 0.7) { 2 } else { 1 }); $k = $script:TileScale.ScaleX
     $cw = ($TW + 2 * $tm) * $k; $rh = ($TH + 2 * $tm) * $k; $n = [Math]::Max(1, $script:TileCount)
     [DeckGripDrag]::CW = $cw; [DeckGripDrag]::RH = $rh; [DeckGripDrag]::Count = $n; [DeckGripDrag]::MaxCols = [Math]::Min(8, $n)
     [DeckGripDrag]::PadW = $script:BoxW - $script:CurCols * $cw; [DeckGripDrag]::PadH = $script:BoxH - $script:CurRows * $rh
@@ -1612,9 +1631,10 @@ public static class DeckGripDrag {
   # Let go: the nearest whole columns and rows that the tiles can fill; the box springs there from where it was let go.
   [DeckGripDrag]::OnEnd = [Action[object]]{ param($d)
     try {
+      # Only a click (no drag): keep the saved layout, just undo the window growth from OnStart.
+      if ([double]$d[2] -eq 0) { $script:Shown = ''; Update-Deck; return }
       $c = [int][Math]::Max(1, [Math]::Min([DeckGripDrag]::MaxCols, [Math]::Round(([double]$d[0] - [DeckGripDrag]::PadW) / [DeckGripDrag]::CW)))
-      $r = [int][Math]::Max(1, [Math]::Min([Math]::Ceiling($script:TileCount / $c), [Math]::Round(([double]$d[1] - [DeckGripDrag]::PadH) / [DeckGripDrag]::RH)))
-      $script:Settings.deckCols = $c; $script:Settings.deckRows = $r; Save-DeckSettings
+      $script:Settings.deckCols = $c; $script:Settings.deckRows = 0; Save-DeckSettings   # rows always follow the chat count
       $script:Shown = ''; Update-Deck
       Start-BoxResize $script:BoxW $script:BoxH $true
     } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) grip failed: $_" } }
@@ -1730,7 +1750,22 @@ public static class DeckGripDrag {
     $chatTimer.Stop(); $chatTimer.Start()
   }
 
+  # The nag types first (user, 2026-12-14: make the chat noticeable, typing dots): ".", "..", "..." for about
+  # 1.2 s, then the line, so it reads like the critter is chatting with you.
+  $script:TypingTimer = New-Object System.Windows.Threading.DispatcherTimer
+  $script:TypingTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+  $script:TypingTimer.Add_Tick({
+    $tt = $script:TypingTimer.Tag; $tt.n++
+    if ($tt.n -ge 3 -or -not $script:ChatShown) { $script:TypingTimer.Stop(); if ($script:ChatShown) { $chatText.Text = $tt.text; $chatTimer.Stop(); $chatTimer.Start() }; return }
+    $chatText.Text = '.' * (($tt.n % 3) + 1)
+  })
+  function Show-ChatTyping([string]$title, [string]$text) {
+    Show-Chat $title '.'
+    $script:TypingTimer.Stop(); $script:TypingTimer.Tag = @{ n = 0; text = $text }; $script:TypingTimer.Start()
+  }
+
   function Hide-Chat {
+    $script:TypingTimer.Stop()
     $chatTimer.Stop()
     if (-not $script:ChatShown) { return }
     $script:ChatShown = $false
@@ -1739,7 +1774,7 @@ public static class DeckGripDrag {
 
   $timer = New-Object System.Windows.Threading.DispatcherTimer
   $timer.Interval = [TimeSpan]::FromSeconds(2)
-  $timer.Add_Tick({ if ([DeckTileDrag]::Active -or [DeckTileDrag]::Gliding -or [DeckGripDrag]::Active) { return }; try { Update-Deck; Invoke-BellNag; Update-Ages; Update-Pages } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) refresh failed: $_" } })
+  $timer.Add_Tick({ if ([DeckTileDrag]::Active -or [DeckTileDrag]::Gliding -or [DeckGripDrag]::Active) { return }; try { Update-Deck; Invoke-BellNag; Update-Ages; Update-Pages } catch { $script:Shown = ''; Add-Content -Path $Log -Value "$(Get-Date -Format s) refresh failed: $_" } })
   $timer.Start()
   Update-Deck
 
@@ -1774,14 +1809,19 @@ public static class DeckGripDrag {
       $k = 0
       for ($i = $SheetTicks.Count - 1; $i -ge 0; $i--) { if ($SheetTicks[$i] -le $script:Tick) { $k = $i; break } }
       # The logo bubble plays whenever it is on screen.
-      if ($script:Bell -and $script:Bell.IsVisible -and $script:BadgeSheet) {  # the pill cycles red, pink, orange
-        $script:BellK = ($script:BellK + 1) % 24; $bt = $script:Bell.Tag; $ck = "$($bt.row)|$script:BellK"
-        if (-not $script:PillCache.ContainsKey($ck)) { $pc = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $script:BadgeSheet, (New-Object System.Windows.Int32Rect -ArgumentList ($script:BellK * 17), ($bt.row * 9), (4 * $bt.row + 9), 9); $pc.Freeze(); $script:PillCache[$ck] = $pc }
-        $bt.pill.Source = $script:PillCache[$ck]
-        if ($script:BellK -eq 0 -and (++$script:BellHop % 3) -eq 0) {  # hop about every 3.6 s
-          $hop = New-Object System.Windows.Media.Animation.DoubleAnimation 0, (-3 * $bt.u), (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(140)))
-          $hop.AutoReverse = $true; $he = New-Object System.Windows.Media.Animation.QuadraticEase; $he.EasingMode = 'EaseOut'; $hop.EasingFunction = $he
-          $bt.tr.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $hop) } }
+      # Both pills cycle their colours (done: red, pink, orange; needs-you: red-orange to amber) and hop now and then.
+      $pills = @(@($script:Bell, $script:NeedPill) | Where-Object { $_ -and $_.IsVisible })
+      if ($pills.Count -and $script:BadgeSheet) {
+        $script:BellK = ($script:BellK + 1) % 24
+        $hopNow = ($script:BellK -eq 0 -and (++$script:BellHop % 3) -eq 0)   # about every 3.6 s
+        foreach ($pl in $pills) {
+          $bt = $pl.Tag; $r = $bt.base + $bt.row; $ck = "$r|$script:BellK"
+          if (-not $script:PillCache.ContainsKey($ck)) { $pc = New-Object System.Windows.Media.Imaging.CroppedBitmap -ArgumentList $script:BadgeSheet, (New-Object System.Windows.Int32Rect -ArgumentList ($script:BellK * 17), ($r * 9), (4 * $bt.row + 9), 9); $pc.Freeze(); $script:PillCache[$ck] = $pc }
+          $bt.pill.Source = $script:PillCache[$ck]
+          if ($hopNow) {
+            $hop = New-Object System.Windows.Media.Animation.DoubleAnimation 0, (-3 * $bt.u), (New-Object System.Windows.Duration ([TimeSpan]::FromMilliseconds(140)))
+            $hop.AutoReverse = $true; $he = New-Object System.Windows.Media.Animation.QuadraticEase; $he.EasingMode = 'EaseOut'; $hop.EasingFunction = $he
+            $bt.tr.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $hop) } } }
       $bi = $script:BubbleImg
       if ($bi -and $bi.IsVisible -and $bi.Tag.shown -ne $k) { $bi.Source = Get-Frame $script:LogoRow $false $k; $bi.Tag.shown = $k }
       if (-not $script:Open -and -not $script:Docked -and -not $script:EdgeSide -and -not $homeWin.IsVisible) { return }
@@ -1801,6 +1841,8 @@ public static class DeckGripDrag {
     $window.Dispatcher.InvokeShutdown()
   })
   $window.Show()
+  # With ErrorActionPreference Stop, an error in any click/timer handler would end Run() and close the deck: log it instead.
+  $window.Dispatcher.Add_UnhandledException({ param($s, $e) Add-Content -Path $Log -Value "$(Get-Date -Format s) handler error: $($e.Exception.Message)"; $e.Handled = $true })
   [System.Windows.Threading.Dispatcher]::Run()
 }
 catch {

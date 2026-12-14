@@ -43,6 +43,9 @@ def card(t, turn_status, old, read=False):
         label = label[:59] + "…"
     st = status_of(turn_status, read)
     upd = ms(t["updated_at_ms"], t["updated_at"])
+    # Marked checked in the deck and nothing new in this thread since: keep it checked, don't turn it green again.
+    if old and old.get("activity") == "checked" and st == "done" and upd <= (old.get("updatedAt") or 0):
+        return old
     since = old["since"] if old and old.get("status") == st and old.get("since") else upd
     return {"id": t["id"], "kind": "codex", "label": label, "labelFrom": "codex", "status": st, "activity": st,
             "model": t["model"] or "", "cwd": t["cwd"] or "", "startedAt": ms(t["created_at_ms"], t["created_at"]),
