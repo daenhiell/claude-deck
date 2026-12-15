@@ -23,7 +23,7 @@ if (-not (Test-Path $SayDir)) { [void](New-Item -ItemType Directory -Path $SayDi
 # ---- Settings ----------------------------------------------------------------
 
 function Get-DeckSettings {
-  $s = @{ tileOrder = @(); deckCols = 0; deckRows = 0; sound = $true; soundNeeds = ''; soundDone = ''; bubble = $true; deckSize = 1; docked = $false; dockX = -1; edge = ''; edgePos = -1; phone = $false; phonePort = 8790; phoneHost = '0.0.0.0'; phoneNotify = $false; notifyTopic = ''; notifyTitles = $false; notifyServer = 'https://ntfy.sh' }
+  $s = @{ tileOrder = @(); deckCols = 0; deckRows = 0; sound = $true; soundNeeds = ''; soundDone = ''; bubble = $true; deckSize = 0.55; docked = $false; dockX = -1; edge = ''; edgePos = -1; phone = $false; phonePort = 8790; phoneHost = '0.0.0.0'; phoneNotify = $false; notifyTopic = ''; notifyTitles = $false; notifyServer = 'https://ntfy.sh' }
   if (Test-Path $SettingsFile) {
     try {
       $j = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json
