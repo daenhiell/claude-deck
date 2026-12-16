@@ -456,6 +456,7 @@ public static class DeckGripDrag {
 
   function Get-Agents {
     $script:FocNow = $null
+    $hid = @{}   # chats hidden with x; the app-chat auto-add below must not bring them back
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $list = @()
     foreach ($dir in $StoreDirs) {
@@ -467,7 +468,7 @@ public static class DeckGripDrag {
           $a = $p.Value
           if (($now - [double]$a.updatedAt) -gt $GoneMs) { continue }
           $since = $(if ($a.since) { [double]$a.since } else { [double]$a.startedAt })
-          if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
+          if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -ge $since) { $hid[[string]$a.id] = 1; continue }
           $sleepy = ([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)
           # In use = you focused it in the app within the window, or the app is in front on it right now.
           if ($sleepy) {
@@ -504,7 +505,7 @@ public static class DeckGripDrag {
         if ([string]$a.status -eq 'working' -and ($now - [double]$a.updatedAt) -gt $AgyQuietMs) { $a.status = 'done'; $a.activity = 'done'; $a.since = [double]$a.updatedAt }
         if ([string]$a.kind -eq 'agy' -and [string]$a.status -eq 'done' -and [double]$script:AgyFrontAt -gt ([double]$a.since + 1500)) { $a.status = 'idle'; $a.activity = 'idle' }
         $since = [double]$a.since
-        if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -eq $since) { continue }
+        if ($script:Hidden.ContainsKey([string]$a.id) -and $script:Hidden[[string]$a.id] -ge $since) { $hid[[string]$a.id] = 1; continue }
         $a | Add-Member -NotePropertyName _sleeping -NotePropertyValue (([string]$a.status -eq 'idle') -and (($now - $since) -ge $SleepMs)) -Force
         $a | Add-Member -NotePropertyName _since -NotePropertyValue $since -Force
         $a | Add-Member -NotePropertyName _file -NotePropertyValue $file.FullName -Force
@@ -537,14 +538,14 @@ public static class DeckGripDrag {
       if (($now - $fresh) -gt $SleepMs) { continue }
       $cid = [string]$c.cli
       if (@($list | Where-Object { [string]$_.id -eq $cid }).Count -or @($script:Extras | Where-Object { [string]$_.id -eq $cid }).Count) { continue }
-      if ($script:Hidden.ContainsKey($cid) -and [double]$script:Hidden[$cid] -ge $fresh) { continue }
+      if ($hid.ContainsKey($cid) -or ($script:Hidden.ContainsKey($cid) -and [double]$script:Hidden[$cid] -ge $fresh)) { continue }
       $script:Extras = @($script:Extras) + [pscustomobject]@{ id = $cid; label = [string]$c.title }; Save-Extras
     }
     if ($script:Extras.Count) {
       $chats = Get-AppChats
       $have = @($list | ForEach-Object { [string]$_.id })
       foreach ($x in @($script:Extras)) {
-        if ($have -contains [string]$x.id) { continue }
+        if ($have -contains [string]$x.id -or $hid.ContainsKey([string]$x.id)) { continue }
         $ch = @($chats | Where-Object { $_.cli -eq [string]$x.id })[0]
         $used = $(if ($ch) { [double]$ch.focused } else { 0 }); if ($used -le 0) { $used = $now }
         $lab = $(if ($ch -and $ch.title) { $ch.title } else { [string]$x.label })
@@ -589,8 +590,9 @@ public static class DeckGripDrag {
     }
     try {
       $script:Hidden[[string]$a.id] = [double]$a._since
-      $live = @(Get-Agents | ForEach-Object { [string]$_.id })
-      foreach ($k in @($script:Hidden.Keys)) { if ($k -ne [string]$a.id -and $live -notcontains $k -and $script:Hidden.Count -gt 40) { $script:Hidden.Remove($k) } }
+      # Prune by age: hidden chats are left out of Get-Agents, so "not live" unhid the previous x (2026-12-16).
+      $old = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 30 * 86400000
+      foreach ($k in @($script:Hidden.Keys)) { if ($k -ne [string]$a.id -and [double]$script:Hidden[$k] -lt $old) { $script:Hidden.Remove($k) } }
       [System.IO.File]::WriteAllText($HiddenFile, ($script:Hidden | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Add-Content -Path $Log -Value "$(Get-Date -Format s) remove failed: $_" }
     $script:Shown = ''; Update-Deck
